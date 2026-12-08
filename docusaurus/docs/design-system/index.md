@@ -22,7 +22,7 @@ That file is roughly 1,950 lines and covers:
 | Admonitions | Docusaurus admonitions restyled as Vantage callouts |
 | Guided how-to layout | The numbered-step treatment used by walkthrough pages |
 | Chrome | Navbar, left sidebar, right table of contents, mobile TOC, breadcrumbs, pagination, footer |
-| Search | A full DocSearch theme: the navbar input, the modal, and the dedicated `/search` page |
+| Search | A full DocSearch theme: the navbar input, the modal, and the dedicated `/search` page. The developer navbar's spoke search uses the same tokens |
 | Details | Buttons, landing-page cards, selection colour, scrollbars, sidebar section labels |
 
 ## Layering your own styles on top

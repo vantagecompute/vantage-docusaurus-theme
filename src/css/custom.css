@@ -2050,8 +2050,8 @@ article {
 }
 
 /* theme-classic renders the title inside the brand <a>, beside the logo.
-   Hide it there and let Navbar/Logo re-render it centered, so the version
-   badge can sit immediately to its right. The brand link stays reachable
+   Hide it there and let Navbar/CenterTitle re-render it centered, so the
+   version badge and the spoke search can sit immediately to its right. The brand link stays reachable
    via the logo image's alt text. */
 .navbar__brand .navbar__title {
   display: none;
@@ -2063,19 +2063,28 @@ article {
   top: 50%;
   transform: translate(-50%, -50%);
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  /* Centre, not baseline: on the baseline the small version sat 3px below
+     the middle of the bar that the title, search and buttons share. */
+  align-items: center;
+  /* Between the title group and the spoke search. */
+  gap: 24px;
   white-space: nowrap;
   z-index: 1;
   /* Never swallow clicks meant for the brand link or navbar items. */
   pointer-events: none;
 }
 
+.navbar__center-title-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .navbar__center-title-text {
   font-weight: 600;
   font-size: 1.2rem;
   color: var(--vantage-navbar-text);
-  /* The title is the link home (Navbar/Logo); the row around it stays
+  /* The title is the link home (Navbar/CenterTitle); the row around it stays
      click-through so it never covers the brand link or the buttons. */
   pointer-events: auto;
 }
@@ -2096,9 +2105,18 @@ article {
 }
 
 /* On narrow screens the centered title would collide with the hamburger
-   and the right-hand items, so drop it and restore the in-brand title. */
+   and the right-hand items, so drop it and restore the in-brand title. The
+   row itself stays, in the bar's flow, so the spoke search icon sits just
+   left of the right-hand items. */
 @media (max-width: 996px) {
   .navbar__center-title {
+    position: static;
+    transform: none;
+    margin-left: auto;
+    padding-right: var(--vantage-navbar-items-gap);
+  }
+
+  .navbar__center-title-label {
     display: none;
   }
 

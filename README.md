@@ -87,9 +87,11 @@ Served from the package once `staticDir` is in your `staticDirectories`, so no s
 | Component | What it changes |
 |---|---|
 | `Navbar/Content` | The whole navbar, in a public or a developer variant chosen from `baseUrl` (0.5.0) |
-| `Navbar/Logo` | The brand link with the variant's baked href, the centred title (a link to the site's own home, so a page with its own navigation, such as an API reference, always leads back to the docs) and the version badge |
+| `Navbar/Logo` | The brand link with the variant's baked href |
+| `Navbar/CenterTitle` | The developer navbar's centre group: the title (a link to the site's own home, so a page with its own navigation, such as an API reference, always leads back to the docs), the version badge and the spoke search (0.5.8) |
 | `Navbar/MobileSidebar/PrimaryMenu` | The developer navbar's external buttons, in the mobile drawer (0.5.0) |
 | `Navbar/SiteActions` | An empty slot in the public navbar for a site's own controls (0.5.0) |
+| `SpokeSearch` | The developer navbar's search. The theme indexes each spoke's build with Pagefind, so results stay inside the spoke (0.5.8) |
 | `Navbar/MobileSidebar/SecondaryMenu` | A clean secondary-menu render |
 | `Footer` | Renders nothing (0.5.0) |
 | `ColorModeToggle` | Sun and moon SVG icons in place of the default toggle |

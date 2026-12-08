@@ -62,10 +62,13 @@ jobs:
             lib/index.cjs \
             lib/index.d.cts \
             lib/options.cjs \
+            lib/search.cjs \
             src/css/custom.css \
             src/utils/rehypeTabsTransform.js \
             src/theme/Mermaid/index.js \
             src/theme/Mermaid/config.js \
+            src/theme/SpokeSearch/index.jsx \
+            src/theme/Navbar/CenterTitle/index.jsx \
             static/fonts/Satoshi-Regular.woff \
             static/img/vantage-logo-color.svg \
             static/img/favicon.ico

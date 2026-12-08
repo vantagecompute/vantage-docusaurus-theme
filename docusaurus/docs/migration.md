@@ -225,7 +225,7 @@ const config = {
 };
 ```
 
-`customFields.projectVersion` is what the theme's `Navbar/Logo` override reads
+`customFields.projectVersion` is what the theme's navbar reads
 to render the badge beside the centered title. Set it; do not append the
 version to `navbar.title`, which reflows the header on every commit between
 tags.
@@ -281,8 +281,9 @@ yarn add @vantagecompute/docusaurus-theme@^0.5.0
 ```
 
 Two at most, `label` and `url` only. Anything else in your old `items` (doc
-links, dropdowns, a search item) has no equivalent; the developer navbar does
-not carry them, by design.
+links, dropdowns) has no equivalent; the developer navbar does not carry them,
+by design. A search item needs no replacement: from 0.5.8 the developer
+navbar has its own search over the spoke's pages.
 
 ### Step 3: delete the navbar and footer blocks
 

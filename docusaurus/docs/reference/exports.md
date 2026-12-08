@@ -76,7 +76,7 @@ The theme decides from `baseUrl`, and there is no override:
 
 | `baseUrl` | Variant | Brand link | Right-hand side |
 |---|---|---|---|
-| starts with `/developer/` | developer | `https://docs.vantagecompute.ai/developer/` | `navbarLinks` buttons, colour-mode toggle |
+| starts with `/developer/` | developer | `https://docs.vantagecompute.ai/developer/` | search over the spoke, `navbarLinks` buttons, colour-mode toggle |
 | anything else | public | `https://docs.vantagecompute.ai/` | search, the `Navbar/SiteActions` slot, colour-mode toggle |
 
 The developer navbar centres `siteConfig.title` with the version badge beside

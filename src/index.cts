@@ -8,6 +8,7 @@ import {
   type ResolvedVantageThemeOptions,
   type VantageThemeOptions,
 } from './options.cjs';
+import {buildSearchIndex} from './search.cjs';
 
 export type {NavbarLink, NavbarVariant, VantageThemeOptions} from './options.cjs';
 export {LOGO_HREF, MAX_NAVBAR_LINKS, resolveNavbarVariant} from './options.cjs';
@@ -61,6 +62,32 @@ export default function themeVantage(
     // Nothing in themeConfig.navbar is read by the theme's components.
     contentLoaded({actions}) {
       actions.setGlobalData(globalData);
+    },
+
+    // The server render compiles SpokeSearch's import() of the Pagefind
+    // bundle into a require() of an expression, and webpack warns that it
+    // cannot resolve it. That code only runs in the browser, where the
+    // import() stays native, so the warning is dropped for this one module.
+    configureWebpack(_config, isServer) {
+      if (!isServer) return {};
+      return {
+        ignoreWarnings: [
+          {
+            module: /SpokeSearch[\\/]index\.jsx$/,
+            message: /the request of a dependency is an expression/,
+          },
+        ],
+      };
+    },
+
+    // Developer spokes get a search index built from their own output, which
+    // is what scopes the navbar search to the spoke (see src/search.cts). The
+    // public site uses Algolia and is left alone. Production builds only:
+    // Docusaurus does not call postBuild for `docusaurus start`.
+    async postBuild({outDir}) {
+      if (variant !== 'developer') return;
+      const {pageCount} = await buildSearchIndex(outDir);
+      console.log(`[@vantagecompute/docusaurus-theme] Search index: ${pageCount} pages.`);
     },
   };
 }

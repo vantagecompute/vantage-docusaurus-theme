@@ -7,8 +7,10 @@ import NavbarColorModeToggle from '@theme/Navbar/ColorModeToggle';
 import SearchBar from '@theme/SearchBar';
 import NavbarMobileSidebarToggle from '@theme/Navbar/MobileSidebar/Toggle';
 import NavbarLogo from '@theme/Navbar/Logo';
+import NavbarCenterTitle from '@theme/Navbar/CenterTitle';
 import NavbarSearch from '@theme/Navbar/Search';
 import NavbarSiteActions from '@theme/Navbar/SiteActions';
+import SpokeSearch from '@theme/SpokeSearch';
 import {toNavbarItems, useVantageNavbar} from '../useVantageNavbar';
 
 import styles from './styles.module.css';
@@ -19,7 +21,11 @@ import styles from './styles.module.css';
  * Two fixed variants, chosen by the theme from the site's baseUrl:
  *
  *   public     logo | search, SiteActions slot, colour-mode toggle
- *   developer  logo + centred title and version | external buttons, toggle
+ *   developer  logo | title, version and spoke search, centred as one
+ *              group | external buttons, toggle
+ *
+ * The developer search covers only the spoke it is on: the theme indexes each
+ * spoke's own build output (src/search.cts, src/theme/SpokeSearch).
  *
  * themeConfig.navbar.items is never read. A site that still declares items
  * gets no error and no rendering; the convention is the theme's to hold.
@@ -43,12 +49,13 @@ function ExternalLinks({items}) {
   );
 }
 
-function NavbarContentLayout({left, right}) {
+function NavbarContentLayout({left, center, right}) {
   return (
     <div className="navbar__inner">
       <div className={clsx(ThemeClassNames.layout.navbar.containerLeft, 'navbar__items')}>
         {left}
       </div>
+      {center}
       <div
         className={clsx(
           ThemeClassNames.layout.navbar.containerRight,
@@ -71,6 +78,14 @@ export default function NavbarContent() {
     </>
   );
 
+  // The public navbar has no title, version or centre group.
+  const center =
+    variant === 'developer' ? (
+      <NavbarCenterTitle>
+        <SpokeSearch />
+      </NavbarCenterTitle>
+    ) : null;
+
   const right =
     variant === 'developer' ? (
       <>
@@ -87,5 +102,5 @@ export default function NavbarContent() {
       </>
     );
 
-  return <NavbarContentLayout left={left} right={right} />;
+  return <NavbarContentLayout left={left} center={center} right={right} />;
 }

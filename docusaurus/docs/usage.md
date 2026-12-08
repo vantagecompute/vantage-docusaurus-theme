@@ -93,8 +93,8 @@ knowing when a site "looks slightly wrong" after an upgrade.
 
 ### `customFields.projectVersion`
 
-The theme's `Navbar/Logo` override renders a centered site title with a version
-badge beside it, and `customFields.projectVersion` is where it reads that
+The theme's `Navbar/CenterTitle` component renders a centered site title with a
+version badge beside it, and `customFields.projectVersion` is where it reads that
 version. A missing value renders the title alone, with no badge and no error.
 
 `getProjectVersion()` returns `git describe --tags --always`, so the string

@@ -111,3 +111,19 @@ The theme ships a full DocSearch theme covering the navbar input, the modal and
 the dedicated `/search` page. It is styled against the tokens, so a site that
 overrides tokens gets a matching search UI for free, and a site that overrides
 DocSearch's own selectors takes on the job of maintaining them.
+
+## Keeping a passage out of spoke search
+
+Spoke search indexes the whole doc body. To leave a passage out, such as a
+long generated listing, wrap it in an element with `data-pagefind-ignore`:
+
+```mdx
+<div data-pagefind-ignore>
+
+This text is on the page but not in search results.
+
+</div>
+```
+
+The spoke search modal reads the same tokens and `--docsearch-*` variables as
+the public site's DocSearch modal, so a token override reaches both.

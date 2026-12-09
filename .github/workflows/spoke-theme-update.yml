@@ -1,0 +1,283 @@
+# Reusable workflow: put a new theme patch release on a spoke's live docs.
+#
+# Spokes deploy only from a git tag: the AWS role for each spoke trusts
+# refs/tags/* and nothing else (vantage-docs infra/stacks/docs_stack.py). So
+# this workflow does not deploy main. It makes a *refresh commit* instead:
+#
+#   latest release tag
+#     + the theme bumped to the new patch version (yarn up, nothing else)
+#     + .github/ from main (so the deploy workflow accepts this run)
+#
+# tags it docs-refresh/<release>+theme-<version>, and starts the spoke's
+# deploy workflow on that tag. The live site keeps the released docs content
+# and gets the new theme. getProjectVersion() in the theme skips refresh tags,
+# so the version badge still shows the release.
+#
+# Two ways in, from the spoke's caller workflow (see docs/installation.md):
+#   pull_request       a Dependabot PR that bumps the theme alone by a patch:
+#                      build it, merge it, then refresh.
+#   workflow_dispatch  refresh now, without a PR (`just refresh-spokes` in the
+#                      theme repo starts this in every spoke).
+#
+# Everything uses the caller's GITHUB_TOKEN. A tag it pushes starts no
+# workflow (so no release workflow fires); the deploy is started with
+# workflow_dispatch, which GITHUB_TOKEN may do.
+
+name: Spoke theme update
+
+on:
+  workflow_call:
+    inputs:
+      docs-dir:
+        description: "Directory of the Docusaurus site"
+        type: string
+        default: docusaurus
+      release-tag-pattern:
+        description: "git tag --list pattern of the spoke's release tags"
+        type: string
+        default: "v[0-9]*"
+      deploy-workflow:
+        description: "File name of the spoke's tag-gated deploy workflow"
+        type: string
+        default: deploy-docs.yml
+      build-command:
+        description: "Command, run in docs-dir, that builds the site on the PR"
+        type: string
+        default: yarn build
+      theme-version:
+        description: "Theme version to refresh to (workflow_dispatch only; empty = latest on npm)"
+        type: string
+        default: ""
+      merge:
+        description: "Merge the Dependabot PR after the build passes"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  THEME: "@vantagecompute/docusaurus-theme"
+  REFRESH_PREFIX: docs-refresh/
+
+jobs:
+  decide:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.pr.outputs.run || steps.manual.outputs.run }}
+      version: ${{ steps.pr.outputs.version || steps.manual.outputs.version }}
+    steps:
+      - name: Read the Dependabot metadata
+        id: metadata
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Decide on the pull request
+        id: pr
+        if: github.event_name == 'pull_request'
+        env:
+          NAMES: ${{ steps.metadata.outputs.dependency-names }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          NEW_VERSION: ${{ steps.metadata.outputs.new-version }}
+        run: |
+          set -euo pipefail
+          if [ "$NAMES" = "$THEME" ] && [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
+            echo "Theme patch bump to $NEW_VERSION."
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Not a Dependabot theme patch bump (dependencies: '$NAMES', update type: '$UPDATE_TYPE'). Nothing to do."
+          fi
+
+      - name: Decide on the manual run
+        id: manual
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUESTED: ${{ inputs.theme-version }}
+        run: |
+          set -euo pipefail
+          version="$REQUESTED"
+          if [ -z "$version" ]; then
+            version=$(npm view "$THEME" version)
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::theme-version must be x.y.z, got '$version'"
+            exit 1
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Refresh to theme $version."
+
+  build:
+    needs: decide
+    if: needs.decide.outputs.run == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Set up Yarn (pinned by packageManager, checksum-verified)
+        uses: vantagecompute/vantage-docusaurus-theme/.github/actions/setup-yarn@59d8de1ba46722a20e408e921887feac54f6df13 # main
+        with:
+          package-json: ${{ inputs.docs-dir }}/package.json
+      - name: Install
+        working-directory: ${{ inputs.docs-dir }}
+        run: yarn install --immutable
+      - name: Build
+        working-directory: ${{ inputs.docs-dir }}
+        env:
+          BUILD_COMMAND: ${{ inputs.build-command }}
+        run: bash -c "$BUILD_COMMAND"
+
+  merge:
+    needs: build
+    if: inputs.merge && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge the pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -euo pipefail
+          if gh pr merge --squash "$PR_URL"; then
+            echo "Merged."
+          elif gh pr merge --auto --squash "$PR_URL"; then
+            echo "::notice::main has merge rules; auto-merge is on and the PR merges when they pass."
+          else
+            echo "::warning::Could not merge or enable auto-merge. Merge the PR by hand so main keeps the new lockfile."
+          fi
+
+  refresh:
+    needs: [decide, build]
+    if: >-
+      !cancelled() && needs.decide.outputs.run == 'true'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the latest release tag
+        id: tag
+        env:
+          PATTERN: ${{ inputs.release-tag-pattern }}
+          VERSION: ${{ needs.decide.outputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          release=$(git tag --list "$PATTERN" --sort=-creatordate | grep -v "^$REFRESH_PREFIX" | head -n1 || true)
+          if [ -z "$release" ]; then
+            echo "::notice::No tag matches '$PATTERN', so there is no release to refresh."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          name="${REFRESH_PREFIX}${release}+theme-${VERSION}"
+          if git rev-parse -q --verify "refs/tags/$name" >/dev/null; then
+            echo "::notice::$name already exists. Nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          git checkout -q --detach "$release"
+          # The deploy workflow runs from the tag's own copy, so it must be the
+          # one on main, which accepts refresh runs.
+          git checkout "origin/$DEFAULT_BRANCH" -- .github
+          echo "Refreshing $release to theme $VERSION as $name"
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.tag.outputs.skip != 'true'
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set up Yarn (pinned by packageManager, checksum-verified)
+        if: steps.tag.outputs.skip != 'true'
+        uses: vantagecompute/vantage-docusaurus-theme/.github/actions/setup-yarn@59d8de1ba46722a20e408e921887feac54f6df13 # main
+        with:
+          package-json: ${{ inputs.docs-dir }}/package.json
+
+      - name: Bump the theme on the release
+        id: bump
+        if: steps.tag.outputs.skip != 'true'
+        working-directory: ${{ inputs.docs-dir }}
+        env:
+          VERSION: ${{ needs.decide.outputs.version }}
+          RELEASE: ${{ steps.tag.outputs.release }}
+        run: |
+          set -euo pipefail
+          # The locked theme version, read from yarn.lock (works with PnP too).
+          locked_version() {
+            awk -v pkg="\"$THEME@" 'index($0, pkg) == 1 { hit = 1; next } hit && /^ +version:/ { print $2; exit }' yarn.lock
+          }
+          current=$(locked_version)
+          if [ -z "$current" ]; then
+            echo "::error::$THEME is not in $PWD/yarn.lock at $RELEASE."
+            exit 1
+          fi
+          if [ "${current%.*}" != "${VERSION%.*}" ]; then
+            echo "::notice::The release uses theme $current, a different minor than $VERSION. A refresh only applies patch releases."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          yarn up "$THEME@^$VERSION"
+          locked=$(locked_version)
+          if [ "$locked" != "$VERSION" ]; then
+            echo "::error::Expected theme $VERSION after yarn up, got $locked."
+            exit 1
+          fi
+
+      - name: Tag the refresh commit and start the deploy
+        if: steps.tag.outputs.skip != 'true' && steps.bump.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NAME: ${{ steps.tag.outputs.name }}
+          RELEASE: ${{ steps.tag.outputs.release }}
+          VERSION: ${{ needs.decide.outputs.version }}
+          DOCS_DIR: ${{ inputs.docs-dir }}
+          DEPLOY_WORKFLOW: ${{ inputs.deploy-workflow }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A .github "$DOCS_DIR/package.json" "$DOCS_DIR/yarn.lock"
+          git commit -q -m "docs: refresh $RELEASE to theme $VERSION" \
+            -m "Made by the spoke theme update workflow. Not a release."
+          git tag -a "$NAME" -m "Docs refresh: $RELEASE with theme $VERSION"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          if ! git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              push -q origin "refs/tags/$NAME"; then
+            echo "::error::Could not push $NAME. A tag ruleset may block it: let GitHub Actions create '${REFRESH_PREFIX}*' tags."
+            exit 1
+          fi
+          gh workflow run "$DEPLOY_WORKFLOW" --ref "$NAME" -R "$GITHUB_REPOSITORY"
+          {
+            echo "### Docs refresh"
+            echo ""
+            echo "- Release: \`$RELEASE\`"
+            echo "- Theme: \`$VERSION\`"
+            echo "- Tag: \`$NAME\`"
+            echo "- Deploy: \`$DEPLOY_WORKFLOW\` started on that tag"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -98,6 +98,28 @@ release version:
     gh release create "v{{version}}" --title "v{{version}}" --generate-notes
     echo "✅ Release v{{version}} created; the publish workflow pushes it to npm."
 
+# Put a theme patch release on every opted-in spoke's live site now. Starts
+# each spoke's theme-update.yml (spoke-theme-update.yml), which tags a refresh
+# of its latest release and deploys it. Spokes are listed in .github/spokes.txt.
+# Empty version = latest on npm.
+[group("release")]
+refresh-spokes version="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    failed=0
+    while read -r repo; do
+        [[ -z "$repo" || "$repo" == \#* ]] && continue
+        args=(workflow run theme-update.yml -R "vantagecompute/$repo")
+        [[ -n "{{version}}" ]] && args+=(-f "theme-version={{version}}")
+        if gh "${args[@]}"; then
+            echo "✅ $repo"
+        else
+            echo "❌ $repo"; failed=1
+        fi
+    done < .github/spokes.txt
+    echo "Runs: gh run list -w theme-update.yml -R vantagecompute/<repo>"
+    exit "$failed"
+
 # Show available commands
 [group("dev")]
 help:
@@ -110,3 +132,4 @@ help:
     @echo "  docs-clean      - Clean the docs site build output"
     @echo "  docs-pin x.x.x  - Move the docs site's theme range to ^x.x.x"
     @echo "  release x.x.x   - Bump, tag, push, and publish to npm"
+    @echo "  refresh-spokes [x.x.x] - Put a theme patch on every opted-in spoke now"

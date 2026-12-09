@@ -19,9 +19,9 @@
 #   workflow_dispatch  refresh now, without a PR (`just refresh-spokes` in the
 #                      theme repo starts this in every spoke).
 #
-# Everything uses the caller's GITHUB_TOKEN. A tag it pushes starts no
-# workflow (so no release workflow fires); the deploy is started with
-# workflow_dispatch, which GITHUB_TOKEN may do.
+# Everything uses the caller's GITHUB_TOKEN, except the tag push when the
+# caller passes app-private-key (needed behind a tag ruleset). The deploy is
+# started with workflow_dispatch, which GITHUB_TOKEN may do.
 
 name: Spoke theme update
 
@@ -52,6 +52,17 @@ on:
         description: "Merge the Dependabot PR after the build passes"
         type: boolean
         default: true
+      app-client-id:
+        description: "Client ID of the GitHub App that pushes the refresh tag (used only with app-private-key)"
+        type: string
+        default: "4995988"
+    secrets:
+      app-private-key:
+        description: >-
+          Private key of that App. Needed when a tag ruleset limits tag creation:
+          rulesets accept org Apps as bypass actors, not GitHub Actions. Without
+          it the tag is pushed with GITHUB_TOKEN.
+        required: false
 
 permissions:
   contents: read
@@ -173,6 +184,8 @@ jobs:
     permissions:
       contents: write
       actions: write
+    env:
+      HAS_APP_KEY: ${{ secrets.app-private-key != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -249,10 +262,25 @@ jobs:
             exit 1
           fi
 
+      - name: Create a GitHub App token for the tag push
+        id: app-token
+        if: steps.tag.outputs.skip != 'true' && steps.bump.outputs.skip != 'true' && env.HAS_APP_KEY == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
       - name: Tag the refresh commit and start the deploy
         if: steps.tag.outputs.skip != 'true' && steps.bump.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # An App-pushed tag starts push workflows. docs-refresh/* matches no
+          # release trigger such as 'v*', but a spoke with a tags: ['*'] trigger
+          # must exclude it.
+          PUSH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           NAME: ${{ steps.tag.outputs.name }}
           RELEASE: ${{ steps.tag.outputs.release }}
           VERSION: ${{ needs.decide.outputs.version }}
@@ -266,10 +294,10 @@ jobs:
           git commit -q -m "docs: refresh $RELEASE to theme $VERSION" \
             -m "Made by the spoke theme update workflow. Not a release."
           git tag -a "$NAME" -m "Docs refresh: $RELEASE with theme $VERSION"
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
           if ! git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
               push -q origin "refs/tags/$NAME"; then
-            echo "::error::Could not push $NAME. A tag ruleset may block it: let GitHub Actions create '${REFRESH_PREFIX}*' tags."
+            echo "::error::Could not push $NAME. A tag ruleset may block it: pass app-private-key, and make that App a bypass actor for '${REFRESH_PREFIX}*' tags."
             exit 1
           fi
           gh workflow run "$DEPLOY_WORKFLOW" --ref "$NAME" -R "$GITHUB_REPOSITORY"

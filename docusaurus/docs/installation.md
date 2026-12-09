@@ -105,10 +105,16 @@ The workflow runs in two ways:
    no pull request. `just refresh-spokes` in this repository starts it in
    every spoke after a theme release.
 
-It uses only the spoke's `GITHUB_TOKEN`: no App, and no Dependabot secret. A
-tag pushed with `GITHUB_TOKEN` starts no workflow, so no release workflow
-fires. A `workflow_dispatch` sent with `GITHUB_TOKEN` does start a run, which
-is how the deploy starts.
+It uses the spoke's `GITHUB_TOKEN`. A `workflow_dispatch` sent with
+`GITHUB_TOKEN` does start a run, which is how the deploy starts. A tag pushed
+with `GITHUB_TOKEN` starts no workflow, so no release workflow fires.
+
+The one exception is a spoke whose tag ruleset limits tag creation. A ruleset
+accepts only org Apps as bypass actors, not GitHub Actions, so there the
+caller passes the CI GitHub App's key as `app-private-key`, and the workflow
+pushes the tag with that App's token. A tag pushed by an App does start push
+workflows. `docs-refresh/*` matches no release trigger such as `v*`, but a
+workflow that triggers on every tag must exclude it.
 
 To opt a spoke in:
 
@@ -156,8 +162,14 @@ To opt a spoke in:
 3. Make sure the deploy workflow builds and deploys when it runs by hand on a
    refresh tag. Its jobs often check `github.event_name == 'push'`; also
    accept `startsWith(github.ref, 'refs/tags/docs-refresh/')`.
-4. If a tag ruleset limits who can create tags, let GitHub Actions create
-   `docs-refresh/*` tags.
+4. If a tag ruleset limits who can create tags:
+   1. Exclude `refs/tags/docs-refresh/*` from that ruleset.
+   2. Add a ruleset for `refs/tags/docs-refresh/*` that limits creation,
+      update and deletion, with the CI GitHub App (App id 4995988) as the
+      bypass actor.
+   3. Pass the key in the caller: `secrets: {app-private-key: ${{ secrets.VANTAGE_CI_APP_PRIVATE_KEY }}}`.
+      For the Dependabot pull request path, store the key as a Dependabot
+      secret too.
 
 ### The hub
 

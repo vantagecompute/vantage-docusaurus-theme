@@ -43,7 +43,9 @@ on:
     secrets:
       app-private-key:
         description: "Private key of that GitHub App"
-        required: true
+        # Optional so that pull requests from people, which cannot read
+        # Dependabot secrets, do not fail. An eligible bump without it fails.
+        required: false
 
 permissions:
   contents: read
@@ -66,6 +68,7 @@ jobs:
           NAMES: ${{ steps.metadata.outputs.dependency-names }}
           UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
           MERGE_METHOD: ${{ inputs.merge-method }}
+          HAS_KEY: ${{ secrets.app-private-key != '' }}
         run: |
           set -euo pipefail
           case "$MERGE_METHOD" in
@@ -73,6 +76,10 @@ jobs:
             *) echo "::error::merge-method must be squash, merge or rebase, not '$MERGE_METHOD'"; exit 1 ;;
           esac
           if [ "$NAMES" = "@vantagecompute/docusaurus-theme" ] && [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
+            if [ "$HAS_KEY" != "true" ]; then
+              echo "::error::Theme patch bump, but app-private-key is empty. Store VANTAGE_CI_APP_PRIVATE_KEY as a Dependabot secret."
+              exit 1
+            fi
             echo "eligible=true" >> "$GITHUB_OUTPUT"
             echo "Theme patch bump: auto-merge will be enabled."
           else

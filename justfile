@@ -91,7 +91,8 @@ release version:
     yarn version "{{version}}" --immediate
     git add package.json
     git commit -m "release: v{{version}}"
-    git tag "v{{version}}"
+    # Annotated tag: tag.gpgsign needs a message, and a lightweight tag fails with "no tag message?".
+    git tag -m "v{{version}}" "v{{version}}"
     git push && git push origin "v{{version}}"
     echo "🚀 Creating GitHub release v{{version}}..."
     gh release create "v{{version}}" --title "v{{version}}" --generate-notes

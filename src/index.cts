@@ -116,18 +116,31 @@ export function validateOptions({
  */
 export const staticDir = path.resolve(__dirname, '../static');
 
+/** Tags made by the spoke theme refresh. They are not releases. */
+export const REFRESH_TAG_GLOB = 'docs-refresh/*';
+
 /**
  * Infer the project version from git tags via `git describe --tags --always`.
  * Returns a string like "v0.3.1" (on a tag) or "v0.3.1-3-gabcdef" (between tags).
  * Falls back to "dev" if git is unavailable or no tags exist.
+ *
+ * Refresh tags (`docs-refresh/<release>+theme-<version>`) never show. A refresh
+ * commit is a release plus a theme bump, so on one the badge shows the release
+ * it was made from ("v0.3.1"), not "v0.3.1-1-gabcdef".
+ *
+ * @param cwd Directory to run git in. Defaults to the process directory.
  */
-export function getProjectVersion(): string {
+export function getProjectVersion(cwd?: string): string {
+  const git = (args: string) =>
+    execSync(`git ${args}`, {cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe']}).trim();
   try {
-    const version = execSync('git describe --tags --always', {
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-    }).trim();
-    return version;
+    try {
+      git(`describe --tags --exact-match --match '${REFRESH_TAG_GLOB}'`);
+      return git(`describe --tags --abbrev=0 --exclude '${REFRESH_TAG_GLOB}'`);
+    } catch {
+      // HEAD is not a refresh commit.
+    }
+    return git(`describe --tags --always --exclude '${REFRESH_TAG_GLOB}'`);
   } catch {
     return 'dev';
   }

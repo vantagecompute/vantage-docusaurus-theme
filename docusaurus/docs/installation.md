@@ -50,32 +50,65 @@ deliberately stays a deliberate adoption in each site.
 :::caution `yarn install --immutable` will not move this on its own
 `yarn install --immutable` installs exactly what the lockfile says, by design,
 so a site whose CI uses it stays on whatever version the lockfile was last
-regenerated against however wide the range is. That is what you want for a
-site that gets published: its build should use only versions a reviewed commit
-pinned.
+regenerated against however wide the range is. A normal build uses only the
+versions a commit pinned.
 
-Take new theme releases as lockfile changes instead. Locally:
+Take new theme releases as lockfile changes. Locally:
 
 ```bash
 yarn up @vantagecompute/docusaurus-theme   # rewrites yarn.lock
 ```
 
 or let Dependabot open them, with an `npm` entry for the site's directory in
-`.github/dependabot.yml`. Do not refresh the theme inside a deploy workflow:
-that builds the published site from a version no commit reviewed.
+`.github/dependabot.yml`. A spoke can also apply theme patch releases on its
+own, as the next section describes.
 :::
 
-## Auto-merging theme patch releases
+## Theme patch releases in a spoke
 
-A spoke can let theme patch releases (0.5.7 to 0.5.8) merge and deploy with no
-human step. The lockfile still changes in a commit, and the docs build must
-still pass first. Minor and major releases still come as normal pull requests
-for review.
+A spoke deploys only from a git tag. The AWS role for each spoke trusts
+`refs/tags/*` and nothing else, so that nobody can publish docs by pushing a
+branch. A theme patch release therefore does not reach a spoke's live site
+until the spoke makes its next release, unless the spoke opts in to the
+**spoke theme update**.
 
-The theme repository holds a reusable workflow,
-`.github/workflows/theme-automerge.yml`. It reads the Dependabot metadata of
-each pull request. It turns on auto-merge only when the pull request bumps
-`@vantagecompute/docusaurus-theme`, and nothing else, by a patch version.
+The spoke theme update is the reusable workflow
+`.github/workflows/spoke-theme-update.yml` in this repository. It makes a
+**refresh commit**:
+
+```text
+latest release tag
+  + the theme bumped to the new patch version (yarn up, nothing else)
+  + .github/ from main, so the deploy workflow accepts the run
+```
+
+It tags that commit `docs-refresh/<release>+theme-<version>`, for example
+`docs-refresh/v0.2.2+theme-0.5.9`, and starts the spoke's deploy workflow on
+the tag. The live site keeps the released docs content and gets the new theme.
+The refresh commit is on no branch and is not a release.
+`getProjectVersion()` skips refresh tags, so the version badge still shows the
+release (from theme 0.5.9).
+
+:::warning What a spoke accepts when it opts in
+A theme patch release reaches the live site with no review in the spoke. The
+theme release was reviewed in this repository, and the refresh build must
+pass, but nobody looks at the result in the spoke before it is published.
+:::
+
+The workflow runs in two ways:
+
+1. **A Dependabot pull request** that bumps the theme alone, by a patch
+   version. The workflow builds the site, merges the pull request (so `main`
+   keeps the new lockfile), then makes the refresh. If `main` has merge rules,
+   it turns on auto-merge instead.
+2. **By hand**, with `workflow_dispatch`. It makes the refresh at once, with
+   no pull request. `just refresh-spokes` in this repository starts it in
+   every spoke after a theme release.
+
+It uses only the spoke's `GITHUB_TOKEN`: no App, and no Dependabot secret. A
+tag pushed with `GITHUB_TOKEN` starts no workflow, so no release workflow
+fires. A `workflow_dispatch` sent with `GITHUB_TOKEN` does start a run, which
+is how the deploy starts.
 
 To opt a spoke in:
 
@@ -92,38 +125,49 @@ To opt a spoke in:
        exclude-patterns: ["@vantagecompute/docusaurus-theme"]
    ```
 
-2. Add a caller workflow, `.github/workflows/theme-automerge.yml`. Pin the
-   reusable workflow to a commit SHA:
+2. Add a caller workflow, `.github/workflows/theme-update.yml`. Pin the
+   reusable workflow to a commit SHA, and set `release-tag-pattern` to the
+   spoke's release tags:
 
    ```yaml
-   name: Theme auto-merge
-   on: pull_request
+   name: Theme update
+   on:
+     pull_request:
+       branches: [main]
+     workflow_dispatch:
+       inputs:
+         theme-version:
+           description: "Theme version (empty = latest)"
+           required: false
    permissions:
      contents: read
-     pull-requests: read
    jobs:
-     automerge:
-       uses: vantagecompute/vantage-docusaurus-theme/.github/workflows/theme-automerge.yml@<sha>
-       secrets:
-         app-private-key: ${{ secrets.VANTAGE_CI_APP_PRIVATE_KEY }}
+     update:
+       uses: vantagecompute/vantage-docusaurus-theme/.github/workflows/spoke-theme-update.yml@<sha>
+       with:
+         release-tag-pattern: "v[0-9]*"
+         theme-version: ${{ inputs.theme-version || '' }}
+       permissions:
+         contents: write
+         pull-requests: write
+         actions: write
    ```
 
-3. Make sure a pull request job builds the docs with
-   `yarn install --immutable` and the site's build command.
-4. Make sure the deploy workflow runs on a push to `main` that changes the
-   site's `yarn.lock`. A spoke that deploys only from tags never publishes the
-   merged bump.
-5. In the repository settings, turn on "Allow auto-merge", and make the docs
-   build job a required status check on `main`. Auto-merge waits for required
-   checks. A required human review still blocks the merge.
-6. Store the CI GitHub App's private key as a **Dependabot** secret named
-   `VANTAGE_CI_APP_PRIVATE_KEY`. Runs that Dependabot starts can read
-   Dependabot secrets only, not Actions secrets.
-7. Make sure the CI GitHub App is installed on the repository, with Contents
-   and Pull requests set to read and write.
+3. Make sure the deploy workflow builds and deploys when it runs by hand on a
+   refresh tag. Its jobs often check `github.event_name == 'push'`; also
+   accept `startsWith(github.ref, 'refs/tags/docs-refresh/')`.
+4. If a tag ruleset limits who can create tags, let GitHub Actions create
+   `docs-refresh/*` tags.
 
-The merge uses the App's token, not `GITHUB_TOKEN`. A merge made with
-`GITHUB_TOKEN` does not start `push` workflows, so the deploy would not run.
+### The hub
+
+vantage-docs deploys on a push to `main`, not from tags, so it uses the
+other reusable workflow, `.github/workflows/theme-automerge.yml`. That
+workflow turns on auto-merge for the theme patch pull request, and merges with
+a GitHub App token, because a merge made with `GITHUB_TOKEN` does not start
+`push` workflows. It needs "Allow auto-merge", a required docs build check,
+and the App's key as a **Dependabot** secret named
+`VANTAGE_CI_APP_PRIVATE_KEY`.
 
 ## What lands in `node_modules`
 

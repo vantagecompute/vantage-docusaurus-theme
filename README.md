@@ -8,9 +8,10 @@ Shared Docusaurus theme for all Vantage Compute documentation sites. Provides th
 yarn add @vantagecompute/docusaurus-theme
 ```
 
-A site can let theme patch releases merge and deploy on their own through the
-reusable workflow `.github/workflows/theme-automerge.yml`. See
-[Installation: auto-merging theme patch releases](https://docs.vantagecompute.ai/developer/docusaurus-theme/installation#auto-merging-theme-patch-releases).
+A spoke can put theme patch releases on its live site on its own through the
+reusable workflow `.github/workflows/spoke-theme-update.yml` (the hub uses
+`theme-automerge.yml`). See
+[Installation: theme patch releases in a spoke](https://docs.vantagecompute.ai/developer/docusaurus-theme/installation#theme-patch-releases-in-a-spoke).
 
 ## Usage
 
@@ -109,7 +110,7 @@ Served from the package once `staticDir` is in your `staticDirectories`, so no s
 |---|---|
 | `staticDir` | Absolute path to this package's `static/` directory; add it to `staticDirectories` |
 | `rehypeTabsTransform` | Rehype plugin that transforms lowercase `<tabs>`/`<tabitem>` to React components |
-| `getProjectVersion()` | Project version inferred from git tags (`git describe --tags --always`), or `"dev"` |
+| `getProjectVersion()` | Project version inferred from git tags (`git describe --tags --always`), or `"dev"`. Skips `docs-refresh/*` tags, so a refresh shows its release |
 | `resolveNavbarVariant(baseUrl)` | The rule that picks the public or developer navbar; exported for tooling |
 | `vantagePrism` | Drop-in `themeConfig.prism`: the Vantage light and dark code themes plus the extra grammars every site needs |
 | `vantageLightCodeTheme`, `vantageDarkCodeTheme` | The two code themes on their own |

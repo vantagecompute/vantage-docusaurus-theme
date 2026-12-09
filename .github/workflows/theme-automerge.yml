@@ -1,0 +1,101 @@
+# Reusable workflow: turn on auto-merge for a Dependabot pull request that
+# bumps @vantagecompute/docusaurus-theme by a patch version (0.5.7 -> 0.5.8).
+# Anything else (another package, a grouped bump, a minor or major theme bump)
+# is left for a human.
+#
+# A consumer opts in with a small caller workflow:
+#
+#   name: Theme auto-merge
+#   on: pull_request
+#   permissions:
+#     contents: read
+#     pull-requests: read
+#   jobs:
+#     automerge:
+#       uses: vantagecompute/vantage-docusaurus-theme/.github/workflows/theme-automerge.yml@<sha>
+#       secrets:
+#         app-private-key: ${{ secrets.VANTAGE_CI_APP_PRIVATE_KEY }}
+#
+# Requirements in the consumer repository:
+#   - "Allow auto-merge" is on, and main has at least one required status
+#     check that builds the docs. Auto-merge waits for that check.
+#   - VANTAGE_CI_APP_PRIVATE_KEY is a *Dependabot* secret. Runs that Dependabot
+#     starts see Dependabot secrets only, not Actions secrets.
+#   - The CI GitHub App is installed on the repository with Contents and Pull
+#     requests read/write.
+#
+# Why an App token: a merge made with GITHUB_TOKEN does not start `push`
+# workflows, so the docs deploy on main would never run.
+
+name: Theme auto-merge
+
+on:
+  workflow_call:
+    inputs:
+      merge-method:
+        description: "squash, merge or rebase (must be allowed in the repository)"
+        type: string
+        default: squash
+      client-id:
+        description: "Client ID of the GitHub App that performs the merge"
+        type: string
+        default: "4995988"
+    secrets:
+      app-private-key:
+        description: "Private key of that GitHub App"
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  automerge:
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read the Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check that this is a theme patch bump
+        id: check
+        env:
+          NAMES: ${{ steps.metadata.outputs.dependency-names }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          MERGE_METHOD: ${{ inputs.merge-method }}
+        run: |
+          set -euo pipefail
+          case "$MERGE_METHOD" in
+            squash|merge|rebase) ;;
+            *) echo "::error::merge-method must be squash, merge or rebase, not '$MERGE_METHOD'"; exit 1 ;;
+          esac
+          if [ "$NAMES" = "@vantagecompute/docusaurus-theme" ] && [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
+            echo "Theme patch bump: auto-merge will be enabled."
+          else
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            echo "Not a theme patch bump (dependencies: '$NAMES', update type: '$UPDATE_TYPE'). Leaving it for review."
+          fi
+
+      - name: Create a GitHub App token
+        if: steps.check.outputs.eligible == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Enable auto-merge
+        if: steps.check.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          MERGE_METHOD: ${{ inputs.merge-method }}
+        run: gh pr merge --auto "--$MERGE_METHOD" "$PR_URL"

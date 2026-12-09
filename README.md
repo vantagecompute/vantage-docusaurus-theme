@@ -8,6 +8,10 @@ Shared Docusaurus theme for all Vantage Compute documentation sites. Provides th
 yarn add @vantagecompute/docusaurus-theme
 ```
 
+A site can let theme patch releases merge and deploy on their own through the
+reusable workflow `.github/workflows/theme-automerge.yml`. See
+[Installation: auto-merging theme patch releases](https://docs.vantagecompute.ai/developer/docusaurus-theme/installation#auto-merging-theme-patch-releases).
+
 ## Usage
 
 Add the theme to your `docusaurus.config.js`:

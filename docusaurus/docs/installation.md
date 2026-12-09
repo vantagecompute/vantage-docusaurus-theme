@@ -65,6 +65,66 @@ or let Dependabot open them, with an `npm` entry for the site's directory in
 that builds the published site from a version no commit reviewed.
 :::
 
+## Auto-merging theme patch releases
+
+A spoke can let theme patch releases (0.5.7 to 0.5.8) merge and deploy with no
+human step. The lockfile still changes in a commit, and the docs build must
+still pass first. Minor and major releases still come as normal pull requests
+for review.
+
+The theme repository holds a reusable workflow,
+`.github/workflows/theme-automerge.yml`. It reads the Dependabot metadata of
+each pull request. It turns on auto-merge only when the pull request bumps
+`@vantagecompute/docusaurus-theme`, and nothing else, by a patch version.
+
+To opt a spoke in:
+
+1. In `.github/dependabot.yml`, give the theme its own group in the `npm`
+   entry for the site's directory, and keep it out of any catch-all group:
+
+   ```yaml
+   groups:
+     theme:
+       patterns: ["@vantagecompute/docusaurus-theme"]
+       update-types: ["patch"]
+     docs-deps:
+       patterns: ["*"]
+       exclude-patterns: ["@vantagecompute/docusaurus-theme"]
+   ```
+
+2. Add a caller workflow, `.github/workflows/theme-automerge.yml`. Pin the
+   reusable workflow to a commit SHA:
+
+   ```yaml
+   name: Theme auto-merge
+   on: pull_request
+   permissions:
+     contents: read
+     pull-requests: read
+   jobs:
+     automerge:
+       uses: vantagecompute/vantage-docusaurus-theme/.github/workflows/theme-automerge.yml@<sha>
+       secrets:
+         app-private-key: ${{ secrets.VANTAGE_CI_APP_PRIVATE_KEY }}
+   ```
+
+3. Make sure a pull request job builds the docs with
+   `yarn install --immutable` and the site's build command.
+4. Make sure the deploy workflow runs on a push to `main` that changes the
+   site's `yarn.lock`. A spoke that deploys only from tags never publishes the
+   merged bump.
+5. In the repository settings, turn on "Allow auto-merge", and make the docs
+   build job a required status check on `main`. Auto-merge waits for required
+   checks. A required human review still blocks the merge.
+6. Store the CI GitHub App's private key as a **Dependabot** secret named
+   `VANTAGE_CI_APP_PRIVATE_KEY`. Runs that Dependabot starts can read
+   Dependabot secrets only, not Actions secrets.
+7. Make sure the CI GitHub App is installed on the repository, with Contents
+   and Pull requests set to read and write.
+
+The merge uses the App's token, not `GITHUB_TOKEN`. A merge made with
+`GITHUB_TOKEN` does not start `push` workflows, so the deploy would not run.
+
 ## What lands in `node_modules`
 
 The published tarball ships three directories:

@@ -63,6 +63,8 @@ jobs:
             lib/index.d.cts \
             lib/options.cjs \
             lib/search.cjs \
+            lib/mermaid.cjs \
+            src/stubs/theme-mermaid-client.js \
             src/css/custom.css \
             src/utils/rehypeTabsTransform.js \
             src/theme/Mermaid/index.js \

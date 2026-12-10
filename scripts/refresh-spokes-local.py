@@ -102,12 +102,23 @@ def can_dispatch(wf):
 
 
 def rejects_refresh_tag(wf):
-    """True when an `if:` of the workflow wants a ref prefix a refresh tag lacks."""
+    """True when an `if:` pins the ref in a way a refresh tag cannot meet.
+
+    A line rejects when it tests github.ref with startsWith() and no prefix
+    matches a refresh ref (an OR that also accepts docs-refresh/ is fine), or
+    when it only compares github.ref == '<value>' to another value.
+    """
     for line in wf.splitlines():
-        if line.strip().startswith("if:"):
-            for prefix in re.findall(r"startsWith\(\s*github\.ref\s*,\s*'([^']*)'", line):
-                if not REFRESH_REF.startswith(prefix):
-                    return True
+        if not line.strip().startswith("if:"):
+            continue
+        prefixes = re.findall(r"startsWith\(\s*github\.ref\s*,\s*'([^']*)'", line)
+        if prefixes:
+            if not any(REFRESH_REF.startswith(p) for p in prefixes):
+                return True
+        else:
+            values = re.findall(r"github\.ref\s*==\s*'([^']*)'", line)
+            if values and not any(v.startswith("refs/tags/" + PREFIX) for v in values):
+                return True
     return False
 
 

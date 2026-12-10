@@ -79,7 +79,7 @@ The spoke theme update is the reusable workflow
 ```text
 latest release tag
   + the theme bumped to the new patch version (yarn up, nothing else)
-  + .github/ from main, so the deploy workflow accepts the run
+  + .github/ of the release, or of main when the release cannot run a refresh
 ```
 
 It tags that commit `docs-refresh/<release>+theme-<version>`, for example
@@ -88,6 +88,31 @@ the tag. The live site keeps the released docs content and gets the new theme.
 The refresh commit is on no branch and is not a release.
 `getProjectVersion()` skips refresh tags, so the version badge still shows the
 release (from theme 0.5.9).
+
+### Which `.github` the refresh carries
+
+The deploy workflow runs from the tag's own copy of `.github`, so the refresh
+must carry a copy that can run on a `docs-refresh/` tag. The workflow keeps the
+release's own `.github` by default, because that is the copy that installs the
+release's docs the way the release does. It uses the `.github` of `main` only
+when the release's deploy workflow cannot run a refresh. That means it has no
+`workflow_dispatch` trigger, or a job `if` rejects a `refs/tags/docs-refresh/`
+ref. (An `if` with an OR clause that accepts the refresh ref counts as
+accepting.)
+
+The `main` copy replaces `.github` whole, so files that `main` removed are
+removed too. The workflow uses it only if the deploy workflow on `main`
+installs the docs the same way as the release did: the same tool (Yarn 4, Yarn
+1 or npm), the same install command, and a `packageManager` pin when
+`setup-yarn` needs one. If not, the workflow skips the spoke and writes the
+reason to the step summary. That spoke needs a new release. Without this
+check, a spoke whose `main` moved to Yarn 4 would deploy a Yarn 1 or npm
+release with the wrong install step, and the deploy would fail.
+
+The workflow bumps the theme with Yarn 4, so it also skips a release that
+locks with Yarn 1 or npm. The step summary of every run names the `.github`
+source it chose. `scripts/refresh-spokes-local.py` follows the same rules.
+Both call `.github/scripts/choose_github.py`.
 
 :::warning What a spoke accepts when it opts in
 A theme patch release reaches the live site with no review in the spoke. The
@@ -105,7 +130,9 @@ The workflow runs in two ways:
    no pull request. `just refresh-spokes` in this repository starts it in
    every spoke after a theme release.
 
-It uses the spoke's `GITHUB_TOKEN`. A `workflow_dispatch` sent with
+It uses the spoke's `GITHUB_TOKEN`. It also checks out this repository's
+`.github/scripts` (public, so no extra token) at the commit the workflow was
+called at, which is the SHA the spoke pinned. A `workflow_dispatch` sent with
 `GITHUB_TOKEN` does start a run, which is how the deploy starts. A tag pushed
 with `GITHUB_TOKEN` starts no workflow, so no release workflow fires.
 

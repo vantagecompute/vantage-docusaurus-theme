@@ -6,7 +6,8 @@
 #
 #   latest release tag
 #     + the theme bumped to the new patch version (yarn up, nothing else)
-#     + .github/ from main (so the deploy workflow accepts this run)
+#     + the release's own .github/, or main's when the release's deploy
+#       cannot run a refresh (.github/scripts/choose_github.py decides)
 #
 # tags it docs-refresh/<release>+theme-<version>, and starts the spoke's
 # deploy workflow on that tag. The live site keeps the released docs content
@@ -192,12 +193,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # The .github choice lives in a script of this repository, shared with
+      # scripts/refresh-spokes-local.py. Fetch it at the commit this workflow
+      # itself was called at, so a spoke that pins the workflow by SHA also
+      # pins the script.
+      - name: Fetch the .github choice script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .theme-scripts
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - name: Find the latest release tag
         id: tag
         env:
           PATTERN: ${{ inputs.release-tag-pattern }}
           VERSION: ${{ needs.decide.outputs.version }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           release=$(git tag --list "$PATTERN" --sort=-creatordate | grep -v "^$REFRESH_PREFIX" | head -n1 || true)
@@ -215,26 +228,67 @@ jobs:
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           git checkout -q --detach "$release"
-          # The deploy workflow runs from the tag's own copy, so it must be the
-          # one on main, which accepts refresh runs.
-          git checkout "origin/$DEFAULT_BRANCH" -- .github
           echo "Refreshing $release to theme $VERSION as $name"
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Choose the .github for the refresh
+        id: github
         if: steps.tag.outputs.skip != 'true'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DOCS_DIR: ${{ inputs.docs-dir }}
+          DEPLOY_WORKFLOW: ${{ inputs.deploy-workflow }}
+          RELEASE: ${{ steps.tag.outputs.release }}
+        run: |
+          set -euo pipefail
+          # The deploy workflow runs from the tag's own copy of .github. Keep
+          # the release's when it can run a refresh. Else take main's, if it
+          # installs the docs the same way. Else skip.
+          python3 -I .theme-scripts/.github/scripts/choose_github.py \
+            --default "origin/$DEFAULT_BRANCH" --docs-dir "$DOCS_DIR" \
+            --workflow "$DEPLOY_WORKFLOW" > "$RUNNER_TEMP/choice"
+          cat "$RUNNER_TEMP/choice"
+          source=$(sed -n 's/^source=//p' "$RUNNER_TEMP/choice")
+          tool=$(sed -n 's/^tool=//p' "$RUNNER_TEMP/choice")
+          reason=$(sed -n 's/^reason=//p' "$RUNNER_TEMP/choice")
+          rm -rf .theme-scripts
+          if [ "$source" != skip ] && [ "$tool" != yarn4 ]; then
+            reason="this workflow bumps the theme with Yarn 4, the release locks with '${tool:-no lockfile}'"
+            source=skip
+          fi
+          if [ "$source" = skip ]; then
+            echo "::notice::$RELEASE: $reason"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Docs refresh skipped"
+              echo ""
+              echo "- Release: \`$RELEASE\`"
+              echo "- Reason: $reason"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$source" = main ]; then
+            # Make .github equal to main's, deleted files included.
+            git restore --source "origin/$DEFAULT_BRANCH" --staged --worktree -- .github
+            echo "github=main's .github ($reason at $RELEASE)" >> "$GITHUB_OUTPUT"
+          else
+            echo "github=$RELEASE's own .github ($reason)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.tag.outputs.skip != 'true' && steps.github.outputs.skip != 'true'
         with:
           node-version: 26
           package-manager-cache: false
 
       - name: Set up Yarn (pinned by packageManager, checksum-verified)
-        if: steps.tag.outputs.skip != 'true'
+        if: steps.tag.outputs.skip != 'true' && steps.github.outputs.skip != 'true'
         uses: vantagecompute/vantage-docusaurus-theme/.github/actions/setup-yarn@59d8de1ba46722a20e408e921887feac54f6df13 # main
         with:
           package-json: ${{ inputs.docs-dir }}/package.json
 
       - name: Bump the theme on the release
         id: bump
-        if: steps.tag.outputs.skip != 'true'
+        if: steps.tag.outputs.skip != 'true' && steps.github.outputs.skip != 'true'
         working-directory: ${{ inputs.docs-dir }}
         env:
           VERSION: ${{ needs.decide.outputs.version }}
@@ -264,7 +318,7 @@ jobs:
 
       - name: Create a GitHub App token for the tag push
         id: app-token
-        if: steps.tag.outputs.skip != 'true' && steps.bump.outputs.skip != 'true' && env.HAS_APP_KEY == 'true'
+        if: steps.tag.outputs.skip != 'true' && steps.github.outputs.skip != 'true' && steps.bump.outputs.skip != 'true' && env.HAS_APP_KEY == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ inputs.app-client-id }}
@@ -274,7 +328,7 @@ jobs:
           permission-contents: write
 
       - name: Tag the refresh commit and start the deploy
-        if: steps.tag.outputs.skip != 'true' && steps.bump.outputs.skip != 'true'
+        if: steps.tag.outputs.skip != 'true' && steps.github.outputs.skip != 'true' && steps.bump.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # An App-pushed tag starts push workflows. docs-refresh/* matches no
@@ -286,6 +340,7 @@ jobs:
           VERSION: ${{ needs.decide.outputs.version }}
           DOCS_DIR: ${{ inputs.docs-dir }}
           DEPLOY_WORKFLOW: ${{ inputs.deploy-workflow }}
+          GITHUB_SOURCE: ${{ steps.github.outputs.github }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -306,6 +361,7 @@ jobs:
             echo ""
             echo "- Release: \`$RELEASE\`"
             echo "- Theme: \`$VERSION\`"
+            echo "- .github from: $GITHUB_SOURCE"
             echo "- Tag: \`$NAME\`"
             echo "- Deploy: \`$DEPLOY_WORKFLOW\` started on that tag"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -10,3 +10,4 @@ docusaurus/build/
 .yarn/*
 !.yarn/patches
 .pnp.*
+__pycache__/

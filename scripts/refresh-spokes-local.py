@@ -42,7 +42,10 @@ import tempfile
 
 ORG = "vantagecompute"
 THEME = "@vantagecompute/docusaurus-theme"
-PREFIX = "docs-refresh/"
+
+# The .github choice lives in one file, shared with the workflow.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "scripts"))
+from choose_github import PREFIX, choose, docs_tool  # noqa: E402
 
 
 def run(cmd, cwd=None, check=True, quiet=True):
@@ -89,80 +92,6 @@ def deploy_tag_filters(workflow_text):
     return regexes
 
 
-REFRESH_REF = "refs/tags/" + PREFIX + "x"
-INSTALL_RE = re.compile(r"\b(?:yarn|npm)\s+(?:install|ci)\b[^\n]*")
-
-
-def header(wf):
-    return wf.split("jobs:")[0]
-
-
-def can_dispatch(wf):
-    return "workflow_dispatch" in header(wf)
-
-
-def rejects_refresh_tag(wf):
-    """True when an `if:` pins the ref in a way a refresh tag cannot meet.
-
-    A line rejects when it tests github.ref with startsWith() and no prefix
-    matches a refresh ref (an OR that also accepts docs-refresh/ is fine), or
-    when it only compares github.ref == '<value>' to another value.
-    """
-    for line in wf.splitlines():
-        if not line.strip().startswith("if:"):
-            continue
-        prefixes = re.findall(r"startsWith\(\s*github\.ref\s*,\s*'([^']*)'", line)
-        if prefixes:
-            if not any(REFRESH_REF.startswith(p) for p in prefixes):
-                return True
-        else:
-            values = re.findall(r"github\.ref\s*==\s*'([^']*)'", line)
-            if values and not any(v.startswith("refs/tags/" + PREFIX) for v in values):
-                return True
-    return False
-
-
-def runs_refresh(wf):
-    """Whether this deploy workflow, as the tag's own copy, can run a refresh."""
-    return bool(wf) and can_dispatch(wf) and not rejects_refresh_tag(wf)
-
-
-def wf_tool(wf):
-    """The docs tool that a deploy workflow's install step implies, or None."""
-    if "setup-yarn" in wf or "--immutable" in wf:
-        return "yarn4"
-    if "--frozen-lockfile" in wf:
-        return "yarn1"
-    if re.search(r"\bnpm\s+(ci|install)\b", wf):
-        return "npm"
-    return None
-
-
-def installs(wf):
-    return sorted(set(" ".join(m.split()) for m in INSTALL_RE.findall(wf)))
-
-
-def main_github_problem(main_wf, rel_wf, tool, docs):
-    """Why the default branch's .github cannot deploy this release, or None."""
-    if not runs_refresh(main_wf):
-        return f"the default branch's deploy workflow cannot run a refresh either"
-    if wf_tool(main_wf) != tool:
-        return (f"the default branch's deploy installs with {wf_tool(main_wf)}, "
-                f"the release locks with {tool}")
-    if rel_wf and installs(rel_wf) != installs(main_wf):
-        return (f"the install command differs (release {installs(rel_wf)}, "
-                f"default branch {installs(main_wf)})")
-    if "setup-yarn" in main_wf:
-        pm = ""
-        try:
-            pm = json.load(open(os.path.join(docs, "package.json"))).get("packageManager", "")
-        except (OSError, ValueError):
-            pass
-        if not re.fullmatch(r"yarn@\S+\+sha512\.\S+", pm):
-            return f"setup-yarn needs packageManager yarn@x.y.z+sha512..., the release has '{pm}'"
-    return None
-
-
 def locked_theme(docs, tool):
     """The theme version that the lockfile for `tool` pins, or None."""
     if tool == "npm":
@@ -182,18 +111,6 @@ def locked_theme(docs, tool):
                 m = re.match(r'\s+version:?\s*"?([^"\s]+)"?', l2)
                 if m:
                     return m.group(1)
-    return None
-
-
-def docs_tool(docs, deploy_wf):
-    """Which tool the release's deploy uses for the docs: yarn4, yarn1 or npm."""
-    if re.search(r"\bnpm (ci|install)\b", deploy_wf) and os.path.exists(os.path.join(docs, "package-lock.json")):
-        return "npm"
-    lock = os.path.join(docs, "yarn.lock")
-    if os.path.exists(lock):
-        return "yarn1" if "# yarn lockfile v1" in open(lock).read(400) else "yarn4"
-    if os.path.exists(os.path.join(docs, "package-lock.json")):
-        return "npm"
     return None
 
 
@@ -244,19 +161,12 @@ def refresh(repo, version, workdir, apply, workflow):
         return "skip", f"{release} already has theme {version}"
     # Keep the release's own .github when its deploy can run a refresh. Else
     # try the default branch's, if it installs the docs the same way.
-    use_main = not runs_refresh(rel_wf)
-    if use_main:
-        why = ("no workflow_dispatch" if not can_dispatch(rel_wf)
-               else "its job if rejects docs-refresh tags")
-        if not rel_wf:
-            why = f"no {workflow}"
-        problem = main_github_problem(wf, rel_wf, tool, docs)
-        if problem:
-            return "skip", (f"{release}: {workflow} cannot run a refresh ({why}) and "
-                            f"{problem}; this spoke needs a new release")
-        gh_note = f".github from {default} ({why} at {release})"
-    else:
-        gh_note = f".github from {release} (its deploy accepts a refresh)"
+    source, reason = choose(rel_wf, wf, tool, docs, workflow)
+    if source == "skip":
+        return "skip", f"{release}: {reason}"
+    use_main = source == "main"
+    gh_note = (f".github from {default} ({reason} at {release})" if use_main
+               else f".github from {release} ({reason})")
     plan = f"{release}: {tool}, theme {current} -> {version}, {gh_note}, tag {name}"
     if not apply:
         return "plan", plan

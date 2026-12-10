@@ -103,7 +103,7 @@ Served from the package once `staticDir` is in your `staticDirectories`, so no s
 | `DocBreadcrumbs` | Full-path breadcrumbs instead of the truncated default |
 | `Tabs` | A workaround for a Docusaurus 3.10 crash |
 | `MDXComponents` | Every markdown `table` renders inside a scroll region (0.4.9); tables fill the column and wrap, and scroll only below their cells' minimum width |
-| `Mermaid` | Every diagram in the Vantage palette and type, at its natural size in a framed scroll region, rendered once the web fonts load so no label is cut off. Takes effect only with the Vantage theme listed after `@docusaurus/theme-mermaid` in `themes` |
+| `Mermaid` | Every diagram in the Vantage palette and type, at its natural size in a framed scroll region, rendered once the web fonts load so no label is cut off. Takes effect only with the Vantage theme listed after `@docusaurus/theme-mermaid` in `themes`. `theme-mermaid` is optional: a site without it still builds |
 
 ### Utilities
 | Export | Description |

@@ -9,6 +9,7 @@ import {
   type VantageThemeOptions,
 } from './options.cjs';
 import {buildSearchIndex} from './search.cjs';
+import {mermaidClientAlias} from './mermaid.cjs';
 
 export type {NavbarLink, NavbarVariant, VantageThemeOptions} from './options.cjs';
 export {LOGO_HREF, MAX_NAVBAR_LINKS, resolveNavbarVariant} from './options.cjs';
@@ -64,19 +65,25 @@ export default function themeVantage(
       actions.setGlobalData(globalData);
     },
 
+    // Sites without @docusaurus/theme-mermaid get a stub for its client
+    // module, so the theme's Mermaid component still compiles (see
+    // src/mermaid.cts).
+    //
     // The server render compiles SpokeSearch's import() of the Pagefind
     // bundle into a require() of an expression, and webpack warns that it
     // cannot resolve it. That code only runs in the browser, where the
     // import() stays native, so the warning is dropped for this one module.
     configureWebpack(_config, isServer) {
-      if (!isServer) return {};
       return {
-        ignoreWarnings: [
-          {
-            module: /SpokeSearch[\\/]index\.jsx$/,
-            message: /the request of a dependency is an expression/,
-          },
-        ],
+        resolve: {alias: mermaidClientAlias(context.siteDir)},
+        ...(isServer && {
+          ignoreWarnings: [
+            {
+              module: /SpokeSearch[\\/]index\.jsx$/,
+              message: /the request of a dependency is an expression/,
+            },
+          ],
+        }),
       };
     },
 

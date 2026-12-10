@@ -7,14 +7,18 @@ for spokes where that workflow cannot push the refresh tag yet. For each spoke:
   1. clone it (blobless) into a work directory
   2. find its latest release tag: the newest tag that matches the tag filters
      of its deploy workflow
-  3. check that tag out, take .github from the default branch, and
-     `yarn up` the theme to the new version
+  3. check that tag out, and `yarn up` the theme to the new version
   4. commit, and tag the commit docs-refresh/<release>+theme-<version>
   5. push the tag (as you), and start the deploy workflow on it
 
-The deploy workflow runs from the tag's own copy, so the release's .github is
-replaced by the one on the default branch, which accepts refresh runs. The CI
-workflow does the same (`git checkout origin/<default> -- .github`).
+The deploy workflow runs from the tag's own copy of .github. By default the
+refresh keeps the release's own .github. That works when the release's deploy
+workflow starts on workflow_dispatch and its job `if` accepts a docs-refresh
+tag. When it does not (no workflow_dispatch, or an `if` that wants refs/tags/v),
+the refresh takes .github from the default branch instead, but only when the
+default branch's deploy installs the docs the same way as the release did
+(same tool, same install command, packageManager set when it needs one).
+Otherwise the spoke is skipped: it needs a new release.
 
 Spokes deploy only from tags (the spoke AWS roles trust refs/tags/*), so the
 refresh tag is what lets the deploy run. The live site keeps the released
@@ -83,6 +87,69 @@ def deploy_tag_filters(workflow_text):
             i += 1
         regexes.append(re.compile(f"^{out}$"))
     return regexes
+
+
+REFRESH_REF = "refs/tags/" + PREFIX + "x"
+INSTALL_RE = re.compile(r"\b(?:yarn|npm)\s+(?:install|ci)\b[^\n]*")
+
+
+def header(wf):
+    return wf.split("jobs:")[0]
+
+
+def can_dispatch(wf):
+    return "workflow_dispatch" in header(wf)
+
+
+def rejects_refresh_tag(wf):
+    """True when an `if:` of the workflow wants a ref prefix a refresh tag lacks."""
+    for line in wf.splitlines():
+        if line.strip().startswith("if:"):
+            for prefix in re.findall(r"startsWith\(\s*github\.ref\s*,\s*'([^']*)'", line):
+                if not REFRESH_REF.startswith(prefix):
+                    return True
+    return False
+
+
+def runs_refresh(wf):
+    """Whether this deploy workflow, as the tag's own copy, can run a refresh."""
+    return bool(wf) and can_dispatch(wf) and not rejects_refresh_tag(wf)
+
+
+def wf_tool(wf):
+    """The docs tool that a deploy workflow's install step implies, or None."""
+    if "setup-yarn" in wf or "--immutable" in wf:
+        return "yarn4"
+    if "--frozen-lockfile" in wf:
+        return "yarn1"
+    if re.search(r"\bnpm\s+(ci|install)\b", wf):
+        return "npm"
+    return None
+
+
+def installs(wf):
+    return sorted(set(" ".join(m.split()) for m in INSTALL_RE.findall(wf)))
+
+
+def main_github_problem(main_wf, rel_wf, tool, docs):
+    """Why the default branch's .github cannot deploy this release, or None."""
+    if not runs_refresh(main_wf):
+        return f"the default branch's deploy workflow cannot run a refresh either"
+    if wf_tool(main_wf) != tool:
+        return (f"the default branch's deploy installs with {wf_tool(main_wf)}, "
+                f"the release locks with {tool}")
+    if rel_wf and installs(rel_wf) != installs(main_wf):
+        return (f"the install command differs (release {installs(rel_wf)}, "
+                f"default branch {installs(main_wf)})")
+    if "setup-yarn" in main_wf:
+        pm = ""
+        try:
+            pm = json.load(open(os.path.join(docs, "package.json"))).get("packageManager", "")
+        except (OSError, ValueError):
+            pass
+        if not re.fullmatch(r"yarn@\S+\+sha512\.\S+", pm):
+            return f"setup-yarn needs packageManager yarn@x.y.z+sha512..., the release has '{pm}'"
+    return None
 
 
 def locked_theme(docs, tool):
@@ -164,30 +231,43 @@ def refresh(repo, version, workdir, apply, workflow):
         return "skip", f"{release} uses theme {current}, another minor than {version}"
     if current == version:
         return "skip", f"{release} already has theme {version}"
-    # The refresh commit carries the default branch's .github, so that copy of
-    # the deploy workflow is the one that runs. It must start on a manual run.
-    if "workflow_dispatch" not in wf.split("jobs:")[0]:
-        return "skip", f"{workflow} on {default} has no workflow_dispatch"
-    plan = f"{release}: {tool}, theme {current} -> {version}, tag {name}"
+    # Keep the release's own .github when its deploy can run a refresh. Else
+    # try the default branch's, if it installs the docs the same way.
+    use_main = not runs_refresh(rel_wf)
+    if use_main:
+        why = ("no workflow_dispatch" if not can_dispatch(rel_wf)
+               else "its job if rejects docs-refresh tags")
+        if not rel_wf:
+            why = f"no {workflow}"
+        problem = main_github_problem(wf, rel_wf, tool, docs)
+        if problem:
+            return "skip", (f"{release}: {workflow} cannot run a refresh ({why}) and "
+                            f"{problem}; this spoke needs a new release")
+        gh_note = f".github from {default} ({why} at {release})"
+    else:
+        gh_note = f".github from {release} (its deploy accepts a refresh)"
+    plan = f"{release}: {tool}, theme {current} -> {version}, {gh_note}, tag {name}"
     if not apply:
         return "plan", plan
-    # Like the CI workflow: overwrite the release's .github with main's.
-    run(["git", "checkout", default, "--", ".github"], cwd=d)
+    if use_main:
+        # Make .github equal to the default branch's, deleted files included.
+        run(["git", "restore", "--source", default, "--staged", "--worktree", "--", ".github"], cwd=d)
     lockname = bump(docs, tool, version)
     if locked_theme(docs, tool) != version:
         return "fail", f"{tool} bump left theme {locked_theme(docs, tool)}"
-    changed = run(["git", "diff", "--name-only"], cwd=d).splitlines()
+    changed = run(["git", "diff", "--name-only", "HEAD"], cwd=d).splitlines()
     changed += run(["git", "ls-files", "--others", "--exclude-standard"], cwd=d).splitlines()
     allowed = {"docusaurus/package.json", f"docusaurus/{lockname}"}
-    # .github comes from the default branch, so any change under it is expected.
-    is_ok = lambda c: c.startswith(".github/") or c in allowed
+    # .github changes only when it comes from the default branch.
+    is_ok = lambda c: (use_main and c.startswith(".github/")) or c in allowed
     if tool == "npm":
         # npm also rewrites a yarn.lock that sits next to package-lock.json.
         allowed.add("docusaurus/yarn.lock")
     extra = [c for c in changed if not is_ok(c)]
     if extra:
         return "fail", f"the bump changed more than {sorted(allowed)}: {extra[:3]}"
-    run(["git", "add", "-A", ".github", *sorted(c for c in changed if c in allowed)], cwd=d)
+    run(["git", "add", "-A", *([".github"] if use_main else []),
+         *sorted(c for c in changed if c in allowed)], cwd=d)
     run(["git", "commit", "-q", "-m", f"docs: refresh {release} to theme {version}",
          "-m", "Made by scripts/refresh-spokes-local.py in vantage-docusaurus-theme. Not a release."],
         cwd=d)

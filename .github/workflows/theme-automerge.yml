@@ -6,32 +6,83 @@
 # A consumer opts in with a small caller workflow:
 #
 #   name: Theme auto-merge
-#   on: pull_request
+#   on:
+#     pull_request:
+#       branches: [main]
+#     workflow_dispatch:
+#       inputs:
+#         pr-number:
+#           description: "Number of the Dependabot theme pull request"
+#           required: true
 #   permissions:
 #     contents: read
-#     pull-requests: read
 #   jobs:
 #     automerge:
 #       uses: vantagecompute/vantage-docusaurus-theme/.github/workflows/theme-automerge.yml@<sha>
+#       with:
+#         pr-number: ${{ inputs.pr-number || '' }}
+#       permissions:
+#         contents: read
+#         pull-requests: read
+#         actions: write
 #       secrets:
 #         app-private-key: ${{ secrets.VANTAGE_CI_APP_PRIVATE_KEY }}
+#
+# Two ways in, both from that caller:
+#   pull_request       Uses GITHUB_TOKEN only. If the pull request looks like a
+#                      theme patch bump, the `request` job starts the caller
+#                      again on the default branch with workflow_dispatch and
+#                      the pull request number. It holds no App key.
+#   workflow_dispatch  The `merge` job. It trusts neither the pull request run
+#                      nor the number: it reads the pull request again from
+#                      the API and checks it (see the job). Then it makes an
+#                      App token and turns on auto-merge, pinned to the head
+#                      commit it checked.
+#
+# Why an App token: a merge made with GITHUB_TOKEN does not start `push`
+# workflows, so the docs deploy on main would never run.
+#
+# Security model for the App key (it can mint a token for every repository
+# the App is installed on, so a leak is an org-wide problem):
+#   - A pull request run takes its workflow file from the pull request, so it
+#     must never hold the key. Do NOT store the key as a Dependabot secret.
+#   - Store it as a secret of the environment named by the `environment`
+#     input, and give that environment a deployment branch rule for the
+#     default branch only. GitHub matches the rule against GITHUB_REF, so a
+#     run on any other branch, a tag, or a pull request (refs/pull/N/merge)
+#     cannot start the `merge` job or read the key.
+#   - The `merge` job checks out nothing and runs no npm or yarn code. It
+#     runs gh, jq and awk, and one action pinned by SHA that makes the token.
 #
 # Requirements in the consumer repository:
 #   - "Allow auto-merge" is on, and main has at least one required status
 #     check that builds the docs. Auto-merge waits for that check.
-#   - VANTAGE_CI_APP_PRIVATE_KEY is a *Dependabot* secret. Runs that Dependabot
-#     starts see Dependabot secrets only, not Actions secrets.
+#   - The environment above exists, with the branch rule and the key.
 #   - The CI GitHub App is installed on the repository with Contents and Pull
 #     requests read/write.
 #
-# Why an App token: a merge made with GITHUB_TOKEN does not start `push`
-# workflows, so the docs deploy on main would never run.
+# Known limit: --match-head-commit pins the head only at the moment auto-merge
+# is turned on. GitHub keeps auto-merge on when a person with write access
+# pushes to the pull request later. For that case the `request` job starts a
+# recheck on every later pull request event, and the `merge` job turns
+# auto-merge off if the pull request no longer passes. That recheck starts
+# from a pull request run, so it stops mistakes, not a person with write
+# access who also edits the caller workflow in the same push. Protect main
+# with a ruleset for that.
 
 name: Theme auto-merge
 
 on:
   workflow_call:
     inputs:
+      pr-number:
+        description: "Pull request to check and merge (workflow_dispatch only)"
+        type: string
+        default: ""
+      docs-dir:
+        description: "Directory of the package.json and yarn.lock that the bump may change"
+        type: string
+        default: "."
       merge-method:
         description: "squash, merge or rebase (must be allowed in the repository)"
         type: string
@@ -40,56 +91,253 @@ on:
         description: "Client ID of the GitHub App that performs the merge"
         type: string
         default: "4995988"
+      environment:
+        description: >-
+          Environment of the calling repository that the merge job runs in.
+          Store the App key there, with a deployment branch rule for the
+          default branch only. GitHub creates the environment, with no rules,
+          if it does not exist.
+        type: string
+        default: theme-automerge
     secrets:
       app-private-key:
-        description: "Private key of that GitHub App"
-        # Optional so that pull requests from people, which cannot read
-        # Dependabot secrets, do not fail. An eligible bump without it fails.
+        description: >-
+          Private key of that GitHub App. Keep it as a secret of the
+          environment above, and pass it by name. Pull request runs get an
+          empty value, and do not use it.
         required: false
 
 permissions:
   contents: read
-  pull-requests: read
+
+env:
+  THEME: "@vantagecompute/docusaurus-theme"
 
 jobs:
-  automerge:
+  # Pull request path. GITHUB_TOKEN only: this job must never read
+  # secrets.app-private-key, because its workflow file comes from the pull
+  # request. A workflow_dispatch sent with GITHUB_TOKEN does start a run, and
+  # that run uses the default branch's workflow file.
+  request:
     if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
     steps:
+      # Not needed for a recheck: the merge job decides that on its own.
       - name: Read the Dependabot metadata
         id: metadata
+        if: github.event.pull_request.auto_merge == null
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check that this is a theme patch bump
-        id: check
+      - name: Start the check on the default branch
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NAMES: ${{ steps.metadata.outputs.dependency-names }}
           UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
-          MERGE_METHOD: ${{ inputs.merge-method }}
-          HAS_KEY: ${{ secrets.app-private-key != '' }}
+          AUTO_MERGE_ON: ${{ github.event.pull_request.auto_merge != null }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          if [ "$AUTO_MERGE_ON" = true ]; then
+            why="auto-merge is already on, so the pull request is checked again"
+          elif [ "$NAMES" = "$THEME" ] && [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
+            why="theme patch bump"
+          else
+            echo "Not a theme patch bump (dependencies: '$NAMES', update type: '$UPDATE_TYPE'). Leaving it for review."
+            exit 0
+          fi
+          # owner/repo/.github/workflows/<file>@<ref>  ->  <file>
+          file="${WORKFLOW_REF%@*}"
+          file="${file##*/}"
+          if ! gh workflow run "$file" --ref "$DEFAULT_BRANCH" -R "$GITHUB_REPOSITORY" \
+              -f "pr-number=$PR_NUMBER"; then
+            echo "::error::Could not start $file on $DEFAULT_BRANCH. The caller needs a workflow_dispatch trigger with a pr-number input, and actions: write."
+            exit 1
+          fi
+          {
+            echo "### Theme auto-merge check started"
+            echo ""
+            echo "- Pull request: #$PR_NUMBER ($why)"
+            echo "- Run: \`$file\` on \`$DEFAULT_BRANCH\` (workflow_dispatch)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Dispatch path. The environment holds the App key: give it a deployment
+  # branch rule that accepts the default branch only, so that a run from any
+  # other branch, tag or pull request cannot start this job or read the key.
+  # No checkout, no npm or yarn code, and no action that is not pinned by SHA.
+  merge:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # Everything below the pull request read is addressed by commit SHA, so
+      # what is checked is exactly the head that the merge is pinned to.
+      - name: Check the pull request
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr-number }}
+          DOCS_DIR: ${{ inputs.docs-dir }}
+          MERGE_METHOD: ${{ inputs.merge-method }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          tmp="${RUNNER_TEMP:-/tmp}"
+          api="repos/$GITHUB_REPOSITORY"
+
+          # Wrong input or wrong ref: stop at once, before any API call.
           case "$MERGE_METHOD" in
             squash|merge|rebase) ;;
             *) echo "::error::merge-method must be squash, merge or rebase, not '$MERGE_METHOD'"; exit 1 ;;
           esac
-          if [ "$NAMES" = "@vantagecompute/docusaurus-theme" ] && [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
-            if [ "$HAS_KEY" != "true" ]; then
-              echo "::error::Theme patch bump, but app-private-key is empty. Store VANTAGE_CI_APP_PRIVATE_KEY as a Dependabot secret."
-              exit 1
-            fi
-            echo "eligible=true" >> "$GITHUB_OUTPUT"
-            echo "Theme patch bump: auto-merge will be enabled."
-          else
-            echo "eligible=false" >> "$GITHUB_OUTPUT"
-            echo "Not a theme patch bump (dependencies: '$NAMES', update type: '$UPDATE_TYPE'). Leaving it for review."
+          if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]{0,9}$ ]]; then
+            echo "::error::pr-number must be a pull request number, got '$PR_NUMBER'"
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::This job runs on $DEFAULT_BRANCH only, not on $GITHUB_REF."
+            exit 1
+          fi
+          if [[ ! "$DOCS_DIR" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$DOCS_DIR" = /* ]] || [[ "/$DOCS_DIR/" = */../* ]]; then
+            echo "::error::docs-dir must be a relative directory, got '$DOCS_DIR'"
+            exit 1
+          fi
+          dir="${DOCS_DIR%/}/"
+          dir="${dir#./}"
+
+          # A pull request that fails a check is refused, not an error yet:
+          # the next steps may still have to turn auto-merge off.
+          refuse() {
+            local reason
+            reason=$(printf '%s' "$1" | tr -d '\r\n')
+            echo "::error::Pull request #$PR_NUMBER refused: $reason"
+            {
+              echo "verdict=refuse"
+              echo "reason=$reason"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          gh api "$api/pulls/$PR_NUMBER" > "$tmp/pr.json"
+          head=$(jq -r '.head.sha' "$tmp/pr.json")
+          base=$(jq -r '.base.sha' "$tmp/pr.json")
+          if [[ ! "$head" =~ ^[0-9a-f]{40,64}$ ]] || [[ ! "$base" =~ ^[0-9a-f]{40,64}$ ]]; then
+            echo "::error::Could not read the head and base commits of #$PR_NUMBER."
+            exit 1
+          fi
+          {
+            echo "head=$head"
+            echo "auto-on=$(jq -r '.auto_merge != null' "$tmp/pr.json")"
+            echo "enabled-by=$(jq -r '.auto_merge.enabled_by.login // ""' "$tmp/pr.json")"
+          } >> "$GITHUB_OUTPUT"
+
+          jq -e '.user.login == "dependabot[bot]" and .user.type == "Bot"' "$tmp/pr.json" >/dev/null \
+            || refuse "the author is not dependabot[bot]"
+          jq -e '.state == "open"' "$tmp/pr.json" >/dev/null \
+            || refuse "it is not open"
+          jq -e --arg b "$DEFAULT_BRANCH" --arg r "$GITHUB_REPOSITORY" \
+            '.base.ref == $b and .base.repo.full_name == $r and .head.repo.full_name == $r' "$tmp/pr.json" >/dev/null \
+            || refuse "it does not go from a branch of this repository into $DEFAULT_BRANCH"
+
+          # base...head: the changes the pull request brings, from the merge
+          # base to the head commit.
+          gh api "$api/compare/$base...$head" > "$tmp/compare.json"
+          merge_base=$(jq -r '.merge_base_commit.sha' "$tmp/compare.json")
+          [[ "$merge_base" =~ ^[0-9a-f]{40,64}$ ]] || refuse "there is no merge base"
+
+          # Dependabot makes one commit, and GitHub signs it. A person with
+          # write access can push to the branch, and the pull request author
+          # stays dependabot[bot], so the author alone proves nothing.
+          jq -e --arg h "$head" '
+            .total_commits == 1 and (.commits | length) == 1
+            and .commits[0].sha == $h
+            and .commits[0].author.login == "dependabot[bot]"
+            and .commits[0].committer.login == "web-flow"
+            and .commits[0].commit.verification.verified == true' "$tmp/compare.json" >/dev/null \
+            || refuse "it is not one commit that Dependabot made and GitHub signed"
+
+          jq -e --arg p "${dir}package.json" --arg l "${dir}yarn.lock" '
+            (.files | length) >= 1 and (.files | length) <= 2
+            and all(.files[]; .status == "modified" and (.filename == $p or .filename == $l))
+            and any(.files[]; .filename == $l)' "$tmp/compare.json" >/dev/null \
+            || refuse "it changes more than ${dir}package.json and ${dir}yarn.lock: $(jq -c '[.files[].filename]' "$tmp/compare.json")"
+
+          raw() { gh api -H "Accept: application/vnd.github.raw+json" "$api/contents/$1?ref=$2"; }
+          raw "${dir}package.json" "$merge_base" > "$tmp/package.old.json"
+          raw "${dir}package.json" "$head" > "$tmp/package.new.json"
+          raw "${dir}yarn.lock" "$merge_base" > "$tmp/yarn.old.lock"
+          raw "${dir}yarn.lock" "$head" > "$tmp/yarn.new.lock"
+
+          # package.json may change in the theme's entry only.
+          rest() { jq -S --arg t "$THEME" 'del(.dependencies[$t]?, .devDependencies[$t]?)' "$1"; }
+          if [ "$(rest "$tmp/package.old.json")" != "$(rest "$tmp/package.new.json")" ]; then
+            refuse "package.json changes outside the $THEME entry"
           fi
 
+          # The locked theme version, read from yarn.lock.
+          locked() { awk -v pkg="\"$THEME@" -v key="$2:" 'index($0, pkg) == 1 { hit = 1; next } hit && /^[^ ]/ { exit } hit && $1 == key { print $2; exit }' "$1"; }
+          old=$(locked "$tmp/yarn.old.lock" version)
+          new=$(locked "$tmp/yarn.new.lock" version)
+          semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+          if [[ ! "$old" =~ $semver ]] || [[ ! "$new" =~ $semver ]]; then
+            refuse "yarn.lock does not lock $THEME at a plain x.y.z version (old '$old', new '$new')"
+          fi
+          if [ "${old%.*}" != "${new%.*}" ] || [ "${new##*.}" -le "${old##*.}" ]; then
+            refuse "theme $old -> $new is not a patch bump within one minor"
+          fi
+          if [ "$(locked "$tmp/yarn.new.lock" resolution)" != "\"$THEME@npm:$new\"" ]; then
+            refuse "yarn.lock does not resolve $THEME $new from the npm registry"
+          fi
+          range=$(jq -r --arg t "$THEME" '.dependencies[$t] // .devDependencies[$t] // ""' "$tmp/package.new.json")
+          plain="${range#[~^]}"
+          if [[ ! "$plain" =~ $semver ]] || [ "${plain%.*}" != "${new%.*}" ]; then
+            refuse "the $THEME range '$range' in package.json is not in the ${new%.*} minor"
+          fi
+
+          {
+            echo "verdict=ok"
+            echo "old=$old"
+            echo "new=$new"
+          } >> "$GITHUB_OUTPUT"
+          echo "Pull request #$PR_NUMBER at $head is a theme patch bump, $old -> $new."
+
+      # A token is needed to turn auto-merge on for a pull request that
+      # passed, or off for one that was refused while auto-merge is on.
+      # `if` cannot read secrets, so this step turns "is there a key" into an
+      # output.
+      - name: Decide what to do
+        id: plan
+        env:
+          VERDICT: ${{ steps.check.outputs.verdict }}
+          AUTO_ON: ${{ steps.check.outputs.auto-on }}
+          HAS_APP_KEY: ${{ secrets.app-private-key != '' }}
+        run: |
+          set -euo pipefail
+          action=none
+          if [ "$VERDICT" = ok ] && [ "$AUTO_ON" != true ]; then action=enable; fi
+          if [ "$VERDICT" = refuse ] && [ "$AUTO_ON" = true ]; then action=disable; fi
+          if [ "$VERDICT" = ok ] && [ "$AUTO_ON" = true ]; then
+            echo "::notice::Auto-merge is already on, and the pull request still passes. Nothing to do."
+          fi
+          if [ "$action" != none ] && [ "$HAS_APP_KEY" != true ]; then
+            echo "::error::app-private-key is empty. Store the key as a secret of this job's environment, and pass it by name in the caller."
+            exit 1
+          fi
+          echo "action=$action" >> "$GITHUB_OUTPUT"
+
       - name: Create a GitHub App token
-        if: steps.check.outputs.eligible == 'true'
         id: app-token
+        if: steps.plan.outputs.action != 'none'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ inputs.client-id }}
@@ -99,10 +347,57 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
+      # --match-head-commit: GitHub refuses if the head is no longer the
+      # commit that was checked. gh merges at once, with the same pin, when
+      # the pull request has nothing left to wait for.
       - name: Enable auto-merge
-        if: steps.check.outputs.eligible == 'true'
+        if: steps.plan.outputs.action == 'enable'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_NUMBER: ${{ inputs.pr-number }}
           MERGE_METHOD: ${{ inputs.merge-method }}
-        run: gh pr merge --auto "--$MERGE_METHOD" "$PR_URL"
+          HEAD: ${{ steps.check.outputs.head }}
+          OLD: ${{ steps.check.outputs.old }}
+          NEW: ${{ steps.check.outputs.new }}
+        run: |
+          set -euo pipefail
+          gh pr merge "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --auto "--$MERGE_METHOD" --match-head-commit "$HEAD"
+          {
+            echo "### Theme auto-merge on"
+            echo ""
+            echo "- Pull request: #$PR_NUMBER"
+            echo "- Theme: \`$OLD\` to \`$NEW\`"
+            echo "- Pinned to head: \`$HEAD\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Only auto-merge that this App turned on. Auto-merge that a person
+      # turned on is that person's choice.
+      - name: Disable auto-merge
+        if: steps.plan.outputs.action == 'disable'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_NUMBER: ${{ inputs.pr-number }}
+          ENABLED_BY: ${{ steps.check.outputs.enabled-by }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          if [ "$ENABLED_BY" != "${APP_SLUG}[bot]" ]; then
+            echo "::notice::Auto-merge was turned on by $ENABLED_BY, not by this workflow. Left as it is."
+            exit 0
+          fi
+          gh pr merge "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --disable-auto
+          echo "::warning::Auto-merge is now off for #$PR_NUMBER: it no longer passes the check."
+
+      - name: Report a refused pull request
+        if: steps.check.outputs.verdict == 'refuse'
+        env:
+          PR_NUMBER: ${{ inputs.pr-number }}
+          REASON: ${{ steps.check.outputs.reason }}
+        run: |
+          {
+            echo "### Theme auto-merge refused"
+            echo ""
+            echo "- Pull request: #$PR_NUMBER"
+            echo "- Reason: $REASON"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1

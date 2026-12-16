@@ -16,13 +16,26 @@
 #
 # Two ways in, from the spoke's caller workflow (see docs/installation.md):
 #   pull_request       a Dependabot PR that bumps the theme alone by a patch:
-#                      build it, merge it, then refresh.
-#   workflow_dispatch  refresh now, without a PR (`just refresh-spokes` in the
-#                      theme repo starts this in every spoke).
+#                      build it, merge it, then start the caller workflow on
+#                      the default branch with workflow_dispatch.
+#   workflow_dispatch  refresh now (`just refresh-spokes` in the theme repo
+#                      starts this in every spoke).
 #
-# Everything uses the caller's GITHUB_TOKEN, except the tag push when the
-# caller passes app-private-key (needed behind a tag ruleset). The deploy is
-# started with workflow_dispatch, which GITHUB_TOKEN may do.
+# Only a workflow_dispatch run makes the refresh. Everything uses the caller's
+# GITHUB_TOKEN, except the tag push when the caller passes app-private-key
+# (needed behind a tag ruleset). The deploy is started with
+# workflow_dispatch, which GITHUB_TOKEN may do.
+#
+# Security model for the App key (it can mint a token for every repository
+# the App is installed on, so a leak is an org-wide problem):
+#   - Store it as a secret of the environment named by the `environment`
+#     input, never as a repository or Dependabot secret. Give the environment
+#     a deployment branch rule for the default branch only. GitHub matches the
+#     rule against GITHUB_REF, so a workflow on any other branch, a tag, or a
+#     pull request (refs/pull/N/merge) cannot start the job or read the key.
+#   - Only the `push` job names the environment. It runs git and gh, and no
+#     npm or yarn code. The yarn run is in the `bump` job, which has no
+#     secrets and a read-only token.
 
 name: Spoke theme update
 
@@ -57,12 +70,21 @@ on:
         description: "Client ID of the GitHub App that pushes the refresh tag (used only with app-private-key)"
         type: string
         default: "4995988"
+      environment:
+        description: >-
+          Environment of the calling repository that the tag push job runs in.
+          Store the App key there, with a deployment branch rule for the
+          default branch only. GitHub creates the environment, with no rules,
+          if it does not exist.
+        type: string
+        default: docs-refresh
     secrets:
       app-private-key:
         description: >-
           Private key of that App. Needed when a tag ruleset limits tag creation:
           rulesets accept org Apps as bypass actors, not GitHub Actions. Without
-          it the tag is pushed with GITHUB_TOKEN.
+          it the tag is pushed with GITHUB_TOKEN. Keep it as a secret of the
+          environment above, and pass it by name.
         required: false
 
 permissions:
@@ -176,17 +198,64 @@ jobs:
             echo "::warning::Could not merge or enable auto-merge. Merge the PR by hand so main keeps the new lockfile."
           fi
 
-  refresh:
+  # Pull request path, last step: start this same caller workflow on the
+  # default branch. A pull request run must never hold the App key (its
+  # workflow file comes from the pull request), and the environment that
+  # holds the key accepts the default branch only. A workflow_dispatch sent
+  # with GITHUB_TOKEN does start a run, and that run uses main's workflow file.
+  dispatch:
     needs: [decide, build]
-    if: >-
-      !cancelled() && needs.decide.outputs.run == 'true'
-      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
       actions: write
-    env:
-      HAS_APP_KEY: ${{ secrets.app-private-key != '' }}
+    steps:
+      - name: Start the refresh on the default branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a theme version x.y.z, got '$VERSION'"
+            exit 1
+          fi
+          # owner/repo/.github/workflows/<file>@<ref>  ->  <file>
+          file="${WORKFLOW_REF%@*}"
+          file="${file##*/}"
+          if ! gh workflow run "$file" --ref "$DEFAULT_BRANCH" -R "$GITHUB_REPOSITORY" \
+              -f "theme-version=$VERSION"; then
+            echo "::error::Could not start $file on $DEFAULT_BRANCH. The caller needs a workflow_dispatch trigger with a theme-version input, and actions: write."
+            exit 1
+          fi
+          {
+            echo "### Docs refresh started"
+            echo ""
+            echo "- Theme: \`$VERSION\`"
+            echo "- Run: \`$file\` on \`$DEFAULT_BRANCH\` (workflow_dispatch)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The refresh is three jobs, so that the job that holds the App key never
+  # runs package manager code:
+  #   plan  reads git only. No secrets, no npm or yarn code. Its outputs are
+  #         the only job outputs that push trusts.
+  #   bump  runs yarn. No secrets, read-only token. It hands over two files.
+  #   push  holds the key. It runs git and gh only, checks the two files,
+  #         makes the commit itself, and pushes the tag.
+  plan:
+    needs: decide
+    if: needs.decide.outputs.run == 'true' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.tag.outputs.skip || steps.github.outputs.skip || steps.minor.outputs.skip }}
+      release: ${{ steps.tag.outputs.release }}
+      name: ${{ steps.tag.outputs.name }}
+      source: ${{ steps.github.outputs.source }}
+      github: ${{ steps.github.outputs.github }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -250,7 +319,6 @@ jobs:
           source=$(sed -n 's/^source=//p' "$RUNNER_TEMP/choice")
           tool=$(sed -n 's/^tool=//p' "$RUNNER_TEMP/choice")
           reason=$(sed -n 's/^reason=//p' "$RUNNER_TEMP/choice")
-          rm -rf .theme-scripts
           if [ "$source" != skip ] && [ "$tool" != yarn4 ]; then
             reason="this workflow bumps the theme with Yarn 4, the release locks with '${tool:-no lockfile}'"
             source=skip
@@ -267,27 +335,15 @@ jobs:
             exit 0
           fi
           if [ "$source" = main ]; then
-            # Make .github equal to main's, deleted files included.
-            git restore --source "origin/$DEFAULT_BRANCH" --staged --worktree -- .github
+            echo "source=main" >> "$GITHUB_OUTPUT"
             echo "github=main's .github ($reason at $RELEASE)" >> "$GITHUB_OUTPUT"
           else
+            echo "source=release" >> "$GITHUB_OUTPUT"
             echo "github=$RELEASE's own .github ($reason)" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: steps.tag.outputs.skip != 'true' && steps.github.outputs.skip != 'true'
-        with:
-          node-version: 26
-          package-manager-cache: false
-
-      - name: Set up Yarn (pinned by packageManager, checksum-verified)
-        if: steps.tag.outputs.skip != 'true' && steps.github.outputs.skip != 'true'
-        uses: vantagecompute/vantage-docusaurus-theme/.github/actions/setup-yarn@59d8de1ba46722a20e408e921887feac54f6df13 # main
-        with:
-          package-json: ${{ inputs.docs-dir }}/package.json
-
-      - name: Bump the theme on the release
-        id: bump
+      - name: Check that the bump is a patch
+        id: minor
         if: steps.tag.outputs.skip != 'true' && steps.github.outputs.skip != 'true'
         working-directory: ${{ inputs.docs-dir }}
         env:
@@ -296,10 +352,7 @@ jobs:
         run: |
           set -euo pipefail
           # The locked theme version, read from yarn.lock (works with PnP too).
-          locked_version() {
-            awk -v pkg="\"$THEME@" 'index($0, pkg) == 1 { hit = 1; next } hit && /^ +version:/ { print $2; exit }' yarn.lock
-          }
-          current=$(locked_version)
+          current=$(awk -v pkg="\"$THEME@" 'index($0, pkg) == 1 { hit = 1; next } hit && /^ +version:/ { print $2; exit }' yarn.lock)
           if [ -z "$current" ]; then
             echo "::error::$THEME is not in $PWD/yarn.lock at $RELEASE."
             exit 1
@@ -307,18 +360,128 @@ jobs:
           if [ "${current%.*}" != "${VERSION%.*}" ]; then
             echo "::notice::The release uses theme $current, a different minor than $VERSION. A refresh only applies patch releases."
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
           fi
-          yarn up "$THEME@^$VERSION"
-          locked=$(locked_version)
+
+  bump:
+    needs: [decide, plan]
+    if: needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.release }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set up Yarn (pinned by packageManager, checksum-verified)
+        uses: vantagecompute/vantage-docusaurus-theme/.github/actions/setup-yarn@59d8de1ba46722a20e408e921887feac54f6df13 # main
+        with:
+          package-json: ${{ inputs.docs-dir }}/package.json
+
+      - name: Bump the theme on the release
+        working-directory: ${{ inputs.docs-dir }}
+        env:
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: |
+          set -euo pipefail
+          # update-lockfile: Yarn resolves and writes package.json and
+          # yarn.lock, and skips the link step, so no package is installed and
+          # no install script runs.
+          yarn up "$THEME@^$VERSION" --mode=update-lockfile
+
+      - name: Hand over package.json and yarn.lock
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: theme-bump
+          path: |
+            ${{ inputs.docs-dir }}/package.json
+            ${{ inputs.docs-dir }}/yarn.lock
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # No npm or yarn code runs in this job, and no action that is not pinned by
+  # SHA. The environment holds the App key: give it a deployment branch rule
+  # that accepts the default branch only, so that a run from any other branch,
+  # tag or pull request cannot start this job or read the key.
+  push:
+    needs: [decide, plan, bump]
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the bumped package.json and yarn.lock
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: theme-bump
+          path: ${{ runner.temp }}/theme-bump
+
+      - name: Build the refresh tree
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DOCS_DIR: ${{ inputs.docs-dir }}
+          NAME: ${{ needs.plan.outputs.name }}
+          RELEASE: ${{ needs.plan.outputs.release }}
+          SOURCE: ${{ needs.plan.outputs.source }}
+          VERSION: ${{ needs.decide.outputs.version }}
+          BUMP: ${{ runner.temp }}/theme-bump
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/$NAME" >/dev/null; then
+            echo "::error::$NAME already exists."
+            exit 1
+          fi
+          git checkout -q --detach "refs/tags/$RELEASE"
+          if [ "$SOURCE" = main ]; then
+            # Make .github equal to main's, deleted files included.
+            git restore --source "origin/$DEFAULT_BRANCH" --staged --worktree -- .github
+          fi
+          # The bump job ran yarn, so its two files are input to check, not
+          # to trust. Take those two files and nothing else.
+          for file in package.json yarn.lock; do
+            if [ ! -f "$BUMP/$file" ] || [ -L "$BUMP/$file" ]; then
+              echo "::error::The bump job handed over no regular file $file."
+              exit 1
+            fi
+            cp "$BUMP/$file" "$DOCS_DIR/$file"
+          done
+          # package.json may change on the theme's line only.
+          changed=$(git diff -U0 -- "$DOCS_DIR/package.json" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' || true)
+          other=$(printf '%s\n' "$changed" | grep -vF "\"$THEME\":" | grep -c . || true)
+          if [ "$other" != 0 ] || [ "$(printf '%s\n' "$changed" | grep -c .)" -gt 2 ]; then
+            echo "::error::package.json changed outside the $THEME line:"
+            printf '%s\n' "$changed"
+            exit 1
+          fi
+          locked=$(awk -v pkg="\"$THEME@" 'index($0, pkg) == 1 { hit = 1; next } hit && /^ +version:/ { print $2; exit }' "$DOCS_DIR/yarn.lock")
           if [ "$locked" != "$VERSION" ]; then
-            echo "::error::Expected theme $VERSION after yarn up, got $locked."
+            echo "::error::Expected theme $VERSION in yarn.lock, got '$locked'."
             exit 1
           fi
 
+      # `if` cannot read secrets, so a step turns "is there a key" into an output.
+      - name: Check for the App key
+        id: key
+        env:
+          HAS_APP_KEY: ${{ secrets.app-private-key != '' }}
+        run: echo "present=$HAS_APP_KEY" >> "$GITHUB_OUTPUT"
+
       - name: Create a GitHub App token for the tag push
         id: app-token
-        if: steps.tag.outputs.skip != 'true' && steps.github.outputs.skip != 'true' && steps.bump.outputs.skip != 'true' && env.HAS_APP_KEY == 'true'
+        if: steps.key.outputs.present == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ inputs.app-client-id }}
@@ -328,19 +491,18 @@ jobs:
           permission-contents: write
 
       - name: Tag the refresh commit and start the deploy
-        if: steps.tag.outputs.skip != 'true' && steps.github.outputs.skip != 'true' && steps.bump.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # An App-pushed tag starts push workflows. docs-refresh/* matches no
           # release trigger such as 'v*', but a spoke with a tags: ['*'] trigger
           # must exclude it.
           PUSH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
-          NAME: ${{ steps.tag.outputs.name }}
-          RELEASE: ${{ steps.tag.outputs.release }}
+          NAME: ${{ needs.plan.outputs.name }}
+          RELEASE: ${{ needs.plan.outputs.release }}
           VERSION: ${{ needs.decide.outputs.version }}
           DOCS_DIR: ${{ inputs.docs-dir }}
           DEPLOY_WORKFLOW: ${{ inputs.deploy-workflow }}
-          GITHUB_SOURCE: ${{ steps.github.outputs.github }}
+          GITHUB_SOURCE: ${{ needs.plan.outputs.github }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"

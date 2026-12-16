@@ -123,12 +123,23 @@ pass, but nobody looks at the result in the spoke before it is published.
 The workflow runs in two ways:
 
 1. **A Dependabot pull request** that bumps the theme alone, by a patch
-   version. The workflow builds the site, merges the pull request (so `main`
-   keeps the new lockfile), then makes the refresh. If `main` has merge rules,
-   it turns on auto-merge instead.
+   version. The workflow builds the site and merges the pull request (so
+   `main` keeps the new lockfile). If `main` has merge rules, it turns on
+   auto-merge instead. Then it starts the caller workflow again on `main`,
+   with `workflow_dispatch`. The pull request run itself makes no refresh.
 2. **By hand**, with `workflow_dispatch`. It makes the refresh at once, with
    no pull request. `just refresh-spokes` in this repository starts it in
    every spoke after a theme release.
+
+Only a `workflow_dispatch` run makes the refresh, in three jobs:
+
+1. `plan` finds the release and chooses the `.github`. It reads git only.
+2. `bump` runs `yarn up --mode=update-lockfile`. That mode skips Yarn's link
+   step, so no package is installed and no install script runs. The job has
+   no secrets and a read-only token. It hands over `package.json` and
+   `yarn.lock` as an artifact.
+3. `push` checks those two files, makes the refresh commit, pushes the tag
+   and starts the deploy. It runs git and `gh` only, no npm or Yarn code.
 
 It uses the spoke's `GITHUB_TOKEN`. It also checks out this repository's
 `.github/scripts` (public, so no extra token) at the commit the workflow was
@@ -142,6 +153,19 @@ caller passes the CI GitHub App's key as `app-private-key`, and the workflow
 pushes the tag with that App's token. A tag pushed by an App does start push
 workflows. `docs-refresh/*` matches no release trigger such as `v*`, but a
 workflow that triggers on every tag must exclude it.
+
+:::danger Keep the App key in a protected environment
+The key can make a token for every repository the App is installed on. A
+repository secret is readable by a workflow on any branch, so anyone (or any
+bot) that can push a branch can take it. Store the key only as a secret of
+the `docs-refresh` environment, and give that environment a deployment branch
+rule for `main` only. GitHub matches the rule against the run's `GITHUB_REF`,
+so a run on another branch, on a tag, or on a pull request
+(`refs/pull/<n>/merge`) cannot start the `push` job or read the key. Do not
+store the key as a repository secret or as a Dependabot secret. Do not add
+`refs/pull/*/merge` to the rule: a pull request run takes its workflow file
+from the pull request. Protect `main` itself with a branch ruleset.
+:::
 
 To opt a spoke in:
 
@@ -194,9 +218,16 @@ To opt a spoke in:
    2. Add a ruleset for `refs/tags/docs-refresh/*` that limits creation,
       update and deletion, with the CI GitHub App (App id 4995988) as the
       bypass actor.
-   3. Pass the key in the caller: `secrets: {app-private-key: ${{ secrets.VANTAGE_CI_APP_PRIVATE_KEY }}}`.
-      For the Dependabot pull request path, store the key as a Dependabot
-      secret too.
+   3. Create the `docs-refresh` environment in the spoke (Settings,
+      Environments). Under "Deployment branches and tags", choose "Selected
+      branches and tags" and add the branch `main` only. Add no reviewers.
+   4. Store the key as a secret of that environment, not of the repository
+      and not as a Dependabot secret.
+   5. Pass the key by name in the caller:
+      `secrets: {app-private-key: ${{ secrets.VANTAGE_CI_APP_PRIVATE_KEY }}}`.
+      The caller job cannot set `environment`. The `push` job of the reusable
+      workflow sets it, and GitHub then gives that job the environment's
+      value. The `environment` input changes the name.
 
 ### The hub
 

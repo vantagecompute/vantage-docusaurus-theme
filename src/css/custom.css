@@ -172,7 +172,7 @@
 
 /* ── Dark theme ────────────────────────────────────────────────────── */
 [data-theme='dark'] {
-  --paper: #0b1020;
+  --paper: var(--vantage-color-smoke-base);
   --ink-900: #f4f5fb;
   --ink-700: #d4d8e9;
   --ink-500: #9aa1bd;
@@ -184,7 +184,7 @@
 
   /* Lilac, the brand accent for dark grounds. As text it is 5.50:1 at worst
      (on its own 10% tint over a surface). The brand purple is never text
-     here: 2.69 to 3.11:1 on the dark grounds. */
+     here: 2.69 to 3.66:1 on the dark grounds. */
   --iris-700: var(--vantage-color-lilac);
   --iris-600: var(--vantage-color-lilac);
   --iris-500: var(--vantage-color-lilac);
@@ -229,6 +229,12 @@
   --ifm-menu-color-background-hover: var(--ink-50);
 
   --docusaurus-highlighted-code-line-bg: color-mix(in srgb, var(--vantage-color-lilac) 18%, transparent);
+}
+
+/* Infima declares the dark page color on html[data-theme='dark'], which
+   outranks the block above, so the theme's ground is restated there. */
+html[data-theme='dark'] {
+  --ifm-background-color: var(--paper);
 }
 
 /* ── Body ──────────────────────────────────────────────────────────── */
@@ -519,7 +525,7 @@ article table td:first-child code {
 .markdown li::marker {
   /* ink-300 was 2.5:1 against the page in both modes. ink-400 is the ramp's
      fixed point (#6b7494 in both modes) and clears the 3:1 non-text floor:
-     4.6:1 light, 4.1:1 dark. It stays decoration-only; see the note on
+     4.6:1 light, 4.4:1 dark. It stays decoration-only; see the note on
      .sidebar-section-label for why it is not used for text. */
   color: var(--ink-400);
 }
@@ -851,7 +857,7 @@ html[data-theme='dark'] .provider-showcase-item {
   border-color: var(--ink-100);
   background:
     radial-gradient(circle at top right, color-mix(in srgb, var(--iris-500) 14%, transparent), transparent 34%),
-    linear-gradient(180deg, rgba(22, 26, 54, 0.96), rgba(11, 16, 32, 0.98));
+    linear-gradient(180deg, rgba(22, 26, 54, 0.96), color-mix(in srgb, var(--paper) 98%, transparent));
 }
 
 [data-theme='dark'] .guide-meta-card,
@@ -1518,7 +1524,7 @@ details summary[onclick]:hover {
   --docsearch-key-gradient:           none;
   --docsearch-key-shadow:             none;
   /* Footer */
-  --docsearch-footer-background:      #0b1020;
+  --docsearch-footer-background:      var(--paper);
   --docsearch-footer-shadow:          0 -1px 0 #1f2547;
 }
 
@@ -2019,7 +2025,7 @@ article {
 /* ── Sidebar section labels (Products / Platform / Reference / About) ─ */
 /* ink-500, not ink-400, for every muted label in the theme. ink-400 is the
    ramp's fixed point, #6b7494 in both modes, and as text it measures 4.46:1
-   on the light page, 4.24:1 on a light ink-50 surface and 3.68 to 4.10:1
+   on the light page, 4.24:1 on a light ink-50 surface and 3.68 to 4.38:1
    everywhere in dark, all under the 4.5:1 floor. ink-500 is mirrored
    (#4a5375 light, #9aa1bd dark) and clears 6.6:1 on every surface it is
    used on. ink-400 stays for decoration only: markers, separators, chevrons. */

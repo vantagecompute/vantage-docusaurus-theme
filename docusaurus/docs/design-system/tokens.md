@@ -32,12 +32,12 @@ A slate-blue neutral rather than a pure grey. Light mode:
 
 `--ink-400` is the one step that is not mirrored: it is `#6b7494` in both
 modes, the ramp's fixed point. As text it measures 4.46:1 on the light page,
-4.24:1 on a light `--ink-50` surface and 3.68 to 4.10:1 on every dark surface,
+4.24:1 on a light `--ink-50` surface and 3.68 to 4.38:1 on every dark surface,
 all under the 4.5:1 floor for text. Use `--ink-500` for muted text: it is
 mirrored (`#4a5375` light, `#9aa1bd` dark) and clears 6.6:1 everywhere. Keep
 `--ink-400` for things that are not read: list markers, breadcrumb separators,
 chevrons, where the 3:1 non-text floor is what applies and it passes (4.6:1
-light, 4.1:1 dark).
+light, 4.4:1 dark).
 
 ## Iris: the accent scale
 
@@ -83,6 +83,7 @@ lightest value rather than the darkest:
 | `--ink-500` | `#4a5375` | `#9aa1bd` |
 | `--ink-100` | `#e6e8f2` | `#1f2547` |
 | `--ink-50` | `#f4f5fb` | `#161a36` |
+| `--paper` | `#fbfbfd` | `#08050f` (`smoke-base`) |
 | `--iris-700` | `#4f35e8` | `#ab9dff` (`lilac`) |
 | `--iris-500` | `#6145ff` | `#ab9dff` (`lilac`) |
 | `--iris-100` | `#ebe7ff` | `lilac` at 15% opacity |
@@ -93,13 +94,16 @@ variant, and why a rule written as `color: #1f2547` needs one and will not get
 it. Write rules against tokens.
 
 The dark accent is lilac, the brand's color for links and labels on dark
-grounds. As text it measures 7.37:1 on the page and 5.50:1 at worst (on its
+grounds. As text it measures 8.66:1 on the page and 5.50:1 at worst (on its
 own 10% tint over a surface, a secondary button's hover). A link in the
 article keeps its color on hover and its underline turns solid;
 `--ifm-link-hover-color`, which Infima applies to other links, is white. The
-brand purple is never text in dark mode, where it measures 3.11:1 on the page.
+brand purple is never text in dark mode, where it measures 3.66:1 on the page.
 It stays a fill under white text: the button fills and the selected search
 result.
+
+The dark page is the brand's `smoke-base`, a violet black. The ink surfaces on
+it (`--ink-50`, `--ink-100`) keep their slate blue.
 
 Note the direction of the ink scale in dark mode when picking a token by feel:
 `--ink-900` is the *foreground* end of the scale in both modes, not the dark

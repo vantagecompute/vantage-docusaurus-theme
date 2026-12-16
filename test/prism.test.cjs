@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {createRequire} = require('node:module');
+const {color} = require('@vantagecompute/design-tokens');
 
 const {
   vantagePrism,
@@ -27,10 +28,12 @@ const contrast = (a, b) => {
 const over = ([r, g, b, a], bg) => [r, g, b].map((v, i) => v * a + bg[i] * (1 - a));
 
 // The highlighted-line tint each mode lays over the code background, read
-// from the stylesheet so this test follows it if the tint ever changes.
+// from the stylesheet so this test follows it if the tint ever changes. The
+// tint is a brand token at a percentage, resolved from the tokens package.
 const css = fs.readFileSync(path.join(__dirname, '../src/css/custom.css'), 'utf8');
-const tints = [...css.matchAll(/--docusaurus-highlighted-code-line-bg:\s*rgba\(([^)]+)\)/g)]
-  .map((m) => m[1].split(',').map(Number));
+const tints = [...css.matchAll(
+  /--docusaurus-highlighted-code-line-bg:\s*color-mix\(in srgb, var\(--vantage-color-([\w-]+)\) (\d+)%, transparent\)/g)]
+  .map((m) => [...hex(color[m[1]]), Number(m[2]) / 100]);
 
 const modes = [
   {name: 'light', theme: vantageLightCodeTheme, palette: LIGHT_CODE_PALETTE, tint: tints[0]},

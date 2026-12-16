@@ -13,14 +13,16 @@
  * wider than the column scrolls inside its own container (custom.css).
  */
 
+import {color} from '@vantagecompute/design-tokens';
+
 const FONT_FAMILY = "'Satoshi', 'Open Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 
 const PALETTE = {
   light: {
     background: '#fbfbfd', // --paper
     surface: '#ffffff',
-    node: '#eef0fe', // --iris-50
-    nodeBorder: '#6366f1', // --iris-500
+    node: color['lav-50'], // --iris-50
+    nodeBorder: color.purple, // --iris-500
     text: '#1f2547', // --ink-700
     textStrong: '#0b1020', // --ink-900
     line: '#6b7494', // --ink-400
@@ -33,7 +35,7 @@ const PALETTE = {
     background: '#0b1020',
     surface: '#161a36',
     node: '#1f2547',
-    nodeBorder: '#818cf8',
+    nodeBorder: color.lilac, // --iris-500
     text: '#d4d8e9',
     textStrong: '#f4f5fb',
     line: '#9aa1bd',

@@ -124,11 +124,11 @@ button.button :global(.DocSearch-Button-Key) {
 .form:focus-within {
   border-color: var(--docsearch-primary-color);
   background: var(--docsearch-searchbox-focus-background);
-  box-shadow: 0 0 0 3px rgba(67, 56, 202, 0.12);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--iris-700) 12%, transparent);
 }
 
 [data-theme='dark'] .form:focus-within {
-  box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.15);
+  box-shadow: 0 0 0 3px var(--iris-100);
 }
 
 .formIcon {
@@ -241,15 +241,16 @@ button.button :global(.DocSearch-Button-Key) {
   font-weight: 600;
 }
 
-/* The deeper button purple, not --docsearch-primary-color: in dark mode that
-   is #818cf8, which puts white text at 2.98:1. #4338ca is 7.9:1. */
+/* The button purples, not --docsearch-primary-color: in dark mode that is
+   lilac, which puts white text at 2.33:1. White is 6.98:1 on the hover fill
+   and 5.52:1 on the fill; the 90% excerpt is 4.78:1 on the fill. */
 .hitActive a {
-  background: var(--vantage-button-fill-hover, #4338ca);
+  background: var(--vantage-button-fill-hover, var(--vantage-color-purple-hover));
   color: #ffffff;
 }
 
 [data-theme='light'] .hitActive a {
-  background: var(--vantage-button-fill, #4338ca);
+  background: var(--vantage-button-fill, var(--vantage-color-purple));
 }
 
 .hitActive .hitExcerpt {

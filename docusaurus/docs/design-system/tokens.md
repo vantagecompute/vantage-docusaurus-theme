@@ -9,6 +9,11 @@ Everything else, including the Infima variables Docusaurus itself reads, is
 defined in terms of them. Override a token and the change reaches every rule
 that reads it, in both colour modes.
 
+The accent values are not typed here. They come from
+`@vantagecompute/design-tokens`, the brand package the app and the website
+read, whose stylesheet the theme loads ahead of its own. Its variables are
+named `--vantage-color-*`, and the iris scale is defined in terms of them.
+
 ## Ink: the neutral scale
 
 A slate-blue neutral rather than a pure grey. Light mode:
@@ -36,15 +41,19 @@ light, 4.1:1 dark).
 
 ## Iris: the accent scale
 
-| Token | Value | Typical use |
-|---|---|---|
-| `--iris-900` | `#312e81` | Deepest accent |
-| `--iris-700` | `#4338ca` | Links, active sidebar item, primary |
-| `--iris-600` | `#5046e5` | Link hover |
-| `--iris-500` | `#6366f1` | Button fills |
-| `--iris-200` | `#c7d2fe` | Light accent borders |
-| `--iris-100` | `#e0e2fb` | Accent underlines |
-| `--iris-50` | `#eef0fe` | Active menu background |
+| Token | Value | Brand token | Typical use |
+|---|---|---|---|
+| `--iris-900` | `#0d0c54` | `ink` | Deepest accent |
+| `--iris-700` | `#4f35e8` | `purple-hover` | Links, active sidebar and TOC items |
+| `--iris-600` | `#6145ff` | `purple` | Link hover |
+| `--iris-500` | `#6145ff` | `purple` | Accent rules: blockquote border, diagram node border |
+| `--iris-200` | `#dad2fd` | `lav-border` | Light accent borders |
+| `--iris-100` | `#ebe7ff` | `lav-100` | Accent underlines |
+| `--iris-50` | `#f8f6ff` | `lav-50` | Active menu background |
+
+As text, `--iris-700` measures 6.42:1 at worst (on an `--ink-50` surface) and
+6.76:1 on the page; `--iris-600` measures 5.07:1 at worst. Both clear the 4.5:1
+floor on every light surface the theme draws.
 
 Three aliases exist for readability at the call site, and are the names to
 reach for in site-level CSS:
@@ -54,6 +63,12 @@ reach for in site-level CSS:
 --vantage-purple-dark: var(--iris-900);
 --vantage-button:      var(--iris-500);
 ```
+
+A filled control with white text reads neither alias. It reads
+`--vantage-button-fill` (`purple`, white at 5.52:1) and
+`--vantage-button-fill-hover` (`purple-hover`, 6.98:1), which keep those values
+in both modes. `--vantage-button` follows `--iris-500` to lilac in dark mode,
+where white text measures 2.33:1.
 
 ## Dark mode
 
@@ -68,14 +83,23 @@ lightest value rather than the darkest:
 | `--ink-500` | `#4a5375` | `#9aa1bd` |
 | `--ink-100` | `#e6e8f2` | `#1f2547` |
 | `--ink-50` | `#f4f5fb` | `#161a36` |
-| `--iris-700` | `#4338ca` | `#818cf8` |
-| `--iris-500` | `#6366f1` | `#818cf8` |
-| `--iris-100` | `#e0e2fb` | `rgba(129, 140, 248, 0.15)` |
-| `--iris-50` | `#eef0fe` | `rgba(129, 140, 248, 0.10)` |
+| `--iris-700` | `#4f35e8` | `#ab9dff` (`lilac`) |
+| `--iris-500` | `#6145ff` | `#ab9dff` (`lilac`) |
+| `--iris-100` | `#ebe7ff` | `lilac` at 15% opacity |
+| `--iris-50` | `#f8f6ff` | `lilac` at 10% opacity |
 
 This inversion is why a rule written as `color: var(--ink-700)` needs no dark
 variant, and why a rule written as `color: #1f2547` needs one and will not get
 it. Write rules against tokens.
+
+The dark accent is lilac, the brand's color for links and labels on dark
+grounds. As text it measures 7.37:1 on the page and 5.50:1 at worst (on its
+own 10% tint over a surface, a secondary button's hover). A link in the
+article keeps its color on hover and its underline turns solid;
+`--ifm-link-hover-color`, which Infima applies to other links, is white. The
+brand purple is never text in dark mode, where it measures 3.11:1 on the page.
+It stays a fill under white text: the button fills and the selected search
+result.
 
 Note the direction of the ink scale in dark mode when picking a token by feel:
 `--ink-900` is the *foreground* end of the scale in both modes, not the dark
@@ -87,7 +111,7 @@ Docusaurus's own variables are mapped onto the scales, so restyling a
 Docusaurus component usually means overriding a token rather than a selector:
 
 ```css
---ifm-color-primary:       var(--iris-700);
+--ifm-color-primary:       var(--vantage-color-purple);  /* lilac in dark mode */
 --ifm-heading-color:       var(--ink-900);
 --ifm-font-color-base:     var(--ink-700);
 --ifm-link-color:          var(--iris-700);
@@ -98,6 +122,11 @@ Docusaurus component usually means overriding a token rather than a selector:
 --ifm-menu-color-active:   var(--iris-700);
 --ifm-toc-border-color:    var(--ink-100);
 ```
+
+The six shades of `--ifm-color-primary` (`-dark` to `-darkest`, `-light` to
+`-lightest`) are brand tokens where one fits, and a `color-mix()` of the two
+tokens beside them where none does. Infima reads `-dark` and `-darker` for
+button hover and press, which the theme's own button rules replace.
 
 The `--ifm-color-emphasis-*` ramp is mapped onto the ink scale as well, which
 is what keeps third-party plugin components in the palette without either side

@@ -505,6 +505,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@vantagecompute/design-tokens@github:vantagecompute/vantage-design#v0.1.0":
+  version: 0.1.0
+  resolution: "@vantagecompute/design-tokens@https://github.com/vantagecompute/vantage-design.git#commit=23ecbe1a84f5b2f0991388c0f6f1205a4e2f83b2"
+  checksum: 10c0/7d3d7325eadc3a61207e29c9ed4e2b44b62830f05ae14d206fc7ba958e54a29c60c87f50dd906a7ac59ececf8958ea52e76d63b73a2e2af0b119f98253984939
+  languageName: node
+  linkType: hard
+
 "@vantagecompute/docusaurus-theme@workspace:.":
   version: 0.0.0-use.local
   resolution: "@vantagecompute/docusaurus-theme@workspace:."
@@ -514,6 +521,7 @@ __metadata:
     "@docusaurus/types": "npm:^3.10.2"
     "@types/node": "npm:^26.4.1"
     "@types/react": "npm:^19.2.18"
+    "@vantagecompute/design-tokens": "github:vantagecompute/vantage-design#v0.1.0"
     clsx: "npm:^2.1.1"
     pagefind: "npm:^1.6.0"
     typescript: "npm:~7.0.2"

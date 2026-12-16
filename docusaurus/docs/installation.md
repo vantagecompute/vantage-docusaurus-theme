@@ -233,11 +233,97 @@ To opt a spoke in:
 
 vantage-docs deploys on a push to `main`, not from tags, so it uses the
 other reusable workflow, `.github/workflows/theme-automerge.yml`. That
-workflow turns on auto-merge for the theme patch pull request, and merges with
+workflow turns on auto-merge for the theme patch pull request. It merges with
 a GitHub App token, because a merge made with `GITHUB_TOKEN` does not start
-`push` workflows. It needs "Allow auto-merge", a required docs build check,
-and the App's key as a **Dependabot** secret named
-`VANTAGE_CI_APP_PRIVATE_KEY`.
+`push` workflows, and then the deploy would not run.
+
+A pull request run takes its workflow file from the pull request, so it must
+never hold the App key. The workflow therefore runs in two steps:
+
+1. **The pull request run** uses `GITHUB_TOKEN` only. If Dependabot opened
+   the pull request and it looks like a theme patch bump, the `request` job
+   starts the caller workflow again on `main`, with `workflow_dispatch` and
+   the pull request number.
+2. **The `workflow_dispatch` run on `main`** has the `merge` job, which holds
+   the key. It does not trust the pull request run or the number. It reads
+   the pull request again from the API and refuses it unless all of these
+   are true:
+   - The author is `dependabot[bot]`, the pull request is open, and it goes
+     from a branch of the repository into the default branch.
+   - It is one commit, made by Dependabot and signed by GitHub.
+   - It changes only `package.json` and `yarn.lock` in `docs-dir`.
+   - `package.json` changes in the theme's entry only.
+   - `yarn.lock` moves the theme up by a patch, within the same minor.
+
+   Then it makes the App token and runs
+   `gh pr merge --auto --match-head-commit <sha>`, so GitHub refuses if the
+   head is no longer the commit that was checked. The job checks out nothing
+   and runs no npm or Yarn code.
+
+The caller workflow in vantage-docs, `.github/workflows/theme-automerge.yml`:
+
+```yaml
+name: Theme auto-merge
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: "Number of the Dependabot theme pull request"
+        required: true
+permissions:
+  contents: read
+jobs:
+  automerge:
+    uses: vantagecompute/vantage-docusaurus-theme/.github/workflows/theme-automerge.yml@<sha>
+    with:
+      pr-number: ${{ inputs.pr-number || '' }}
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    secrets:
+      app-private-key: ${{ secrets.VANTAGE_CI_APP_PRIVATE_KEY }}
+```
+
+`actions: write` lets the pull request run start the `workflow_dispatch`
+run. You can also start that run by hand with a pull request number. The
+same checks apply.
+
+The repository needs these settings:
+
+1. "Allow auto-merge" is on, and `main` has a required status check that
+   builds the docs. Auto-merge waits for that check.
+2. An environment named `theme-automerge` (Settings, Environments). Under
+   "Deployment branches and tags", choose "Selected branches and tags" and
+   add the branch `main` only. Add no reviewers. The `environment` input
+   changes the name.
+3. The App's key as a secret of that environment, named
+   `VANTAGE_CI_APP_PRIVATE_KEY`. The caller job cannot set `environment`.
+   The `merge` job of the reusable workflow sets it, and GitHub then gives
+   that job the environment's value.
+
+:::danger Do not store the key as a Dependabot secret
+An earlier version of this page said to store the key as a Dependabot
+secret. Do not do that, and remove it if it is there. A Dependabot secret is
+readable by pull request runs that Dependabot starts, and a pull request run
+takes its workflow file from the pull request. The same is true for a
+repository secret and any branch. Only the environment's branch rule keeps
+the key on `main`: GitHub matches the rule against the run's `GITHUB_REF`,
+so a run on another branch, on a tag, or on a pull request
+(`refs/pull/<n>/merge`) cannot start the `merge` job or read the key.
+:::
+
+:::warning A later push by a person with write access
+`--match-head-commit` pins the head only at the moment auto-merge is turned
+on. GitHub keeps auto-merge on when a person with write access pushes to the
+pull request later. To catch that, every later event on the pull request
+starts the check again, and the `merge` job turns auto-merge off if the pull
+request no longer passes. That recheck starts from a pull request run, so it
+stops mistakes. It does not stop a person with write access who also edits
+the caller workflow in the same push. Protect `main` with a branch ruleset.
+:::
 
 ## What lands in `node_modules`
 

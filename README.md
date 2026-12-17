@@ -13,12 +13,15 @@ reusable workflow `.github/workflows/spoke-theme-update.yml` (the hub uses
 `theme-automerge.yml`). See
 [Installation: theme patch releases in a spoke](https://docs.vantagecompute.ai/developer/docusaurus-theme/installation#theme-patch-releases-in-a-spoke).
 
-Both workflows can use the CI GitHub App's key. Store that key only as a
+The spoke workflow can use the CI GitHub App's key to push the refresh tag.
+The hub workflow uses the theme publisher App's key to merge the theme patch
+pull request, after the checks you name have passed. Store each key only as a
 secret of a protected environment (`docs-refresh` for a spoke,
 `theme-automerge` for the hub) with a deployment branch rule for `main` only.
 Do not store it as a repository secret or as a Dependabot secret: a pull
 request run must never hold it. The hub's caller workflow needs a
-`workflow_dispatch` trigger with a `pr-number` input. See
+`workflow_dispatch` trigger with a `pr-number` input, and it passes
+`app-client-id` and `required-checks`. See
 [Installation: the hub](https://docs.vantagecompute.ai/developer/docusaurus-theme/installation#the-hub).
 
 ## Usage

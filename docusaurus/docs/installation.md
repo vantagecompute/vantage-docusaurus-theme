@@ -233,9 +233,15 @@ To opt a spoke in:
 
 vantage-docs deploys on a push to `main`, not from tags, so it uses the
 other reusable workflow, `.github/workflows/theme-automerge.yml`. That
-workflow turns on auto-merge for the theme patch pull request. It merges with
-a GitHub App token, because a merge made with `GITHUB_TOKEN` does not start
-`push` workflows, and then the deploy would not run.
+workflow waits for the checks you name, then merges the theme patch pull
+request. It merges with a GitHub App token, because a merge made with
+`GITHUB_TOKEN` does not start `push` workflows, and then the deploy would
+not run. The App is the theme publisher App, not the CI App.
+
+The workflow does not use `gh pr merge --auto`. It waits for the checks
+itself and then calls the REST endpoint
+`PUT /repos/{owner}/{repo}/pulls/{number}/merge`. So the repository needs
+neither "Allow auto-merge" nor a required status check on `main`.
 
 A pull request run takes its workflow file from the pull request, so it must
 never hold the App key. The workflow therefore runs in two steps:
@@ -255,10 +261,22 @@ never hold the App key. The workflow therefore runs in two steps:
    - `package.json` changes in the theme's entry only.
    - `yarn.lock` moves the theme up by a patch, within the same minor.
 
-   Then it makes the App token and runs
-   `gh pr merge --auto --match-head-commit <sha>`, so GitHub refuses if the
-   head is no longer the commit that was checked. The job checks out nothing
-   and runs no npm or Yarn code.
+   Then the job does these steps in order:
+   1. It waits for every check in `required-checks` to succeed on the head
+      commit. A check counts only if it comes from the GitHub Actions app.
+      A missing, failed, cancelled or skipped check, or a timeout
+      (`checks-timeout-minutes`, 30 by default), means no merge.
+   2. It reads the pull request again. If the head moved or the pull
+      request closed, it stops.
+   3. It makes an App token with `Contents: write` for this repository only.
+      Merging through the REST endpoint needs Contents write, not Pull
+      requests write ([Permissions required for GitHub
+      Apps](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps),
+      section "Repository permissions for Contents").
+   4. It merges with `sha` set to the head it checked. GitHub answers 409
+      and merges nothing if the head changed.
+
+   The job checks out nothing and runs no npm or Yarn code.
 
 The caller workflow in vantage-docs, `.github/workflows/theme-automerge.yml`:
 
@@ -279,30 +297,38 @@ jobs:
     uses: vantagecompute/vantage-docusaurus-theme/.github/workflows/theme-automerge.yml@<sha>
     with:
       pr-number: ${{ inputs.pr-number || '' }}
+      app-client-id: Iv23likmKYFG8vGEJSZT
+      required-checks: docs-build
     permissions:
       contents: read
       pull-requests: read
       actions: write
+      checks: read
     secrets:
-      app-private-key: ${{ secrets.VANTAGE_CI_APP_PRIVATE_KEY }}
+      app-private-key: ${{ secrets.DOCS_REFRESH_APP_KEY }}
 ```
 
 `actions: write` lets the pull request run start the `workflow_dispatch`
-run. You can also start that run by hand with a pull request number. The
+run. `checks: read` lets the `merge` job read the check runs. You can also
+start the `workflow_dispatch` run by hand with a pull request number. The
 same checks apply.
 
 The repository needs these settings:
 
-1. "Allow auto-merge" is on, and `main` has a required status check that
-   builds the docs. Auto-merge waits for that check.
+1. The publisher App (`vantage-docusaurus-theme-publisher`) is installed on
+   the repository. It needs Contents read and write, and Metadata read.
 2. An environment named `theme-automerge` (Settings, Environments). Under
    "Deployment branches and tags", choose "Selected branches and tags" and
    add the branch `main` only. Add no reviewers. The `environment` input
    changes the name.
 3. The App's key as a secret of that environment, named
-   `VANTAGE_CI_APP_PRIVATE_KEY`. The caller job cannot set `environment`.
+   `DOCS_REFRESH_APP_KEY`. The caller job cannot set `environment`.
    The `merge` job of the reusable workflow sets it, and GitHub then gives
    that job the environment's value.
+4. If a ruleset limits who can update branches, add the App as a bypass
+   actor with bypass mode "Pull request" (`pull_request`). That mode lets
+   the actor bypass the rules on pull requests only
+   ([Repository rules API](https://docs.github.com/en/rest/repos/rules)).
 
 :::danger Do not store the key as a Dependabot secret
 An earlier version of this page said to store the key as a Dependabot
@@ -315,14 +341,10 @@ so a run on another branch, on a tag, or on a pull request
 (`refs/pull/<n>/merge`) cannot start the `merge` job or read the key.
 :::
 
-:::warning A later push by a person with write access
-`--match-head-commit` pins the head only at the moment auto-merge is turned
-on. GitHub keeps auto-merge on when a person with write access pushes to the
-pull request later. To catch that, every later event on the pull request
-starts the check again, and the `merge` job turns auto-merge off if the pull
-request no longer passes. That recheck starts from a pull request run, so it
-stops mistakes. It does not stop a person with write access who also edits
-the caller workflow in the same push. Protect `main` with a branch ruleset.
+:::warning Checks are matched by name
+The workflow matches each required check by its name and by the GitHub
+Actions app. A person with write access can add a workflow that reports the
+same name. Protect `main` and its workflow files with a branch ruleset.
 :::
 
 ## What lands in `node_modules`

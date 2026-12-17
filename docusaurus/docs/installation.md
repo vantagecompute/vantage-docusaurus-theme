@@ -206,9 +206,14 @@ from the pull request. Protect `main` itself with a branch ruleset.
 To opt a spoke in:
 
 1. In `.github/dependabot.yml`, give the theme its own group in the `npm`
-   entry for the site's directory, and keep it out of any catch-all group:
+   entry for the site's directory, and keep it out of any catch-all group.
+   Exclude it from the cooldown too: by default Dependabot waits 3 days before
+   it offers a new release.
 
    ```yaml
+   cooldown:
+     default-days: 3
+     exclude: ["@vantagecompute/docusaurus-theme"]
    groups:
      theme:
        patterns: ["@vantagecompute/docusaurus-theme"]

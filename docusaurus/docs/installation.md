@@ -154,8 +154,11 @@ until every named check has succeeded on the pull request head commit. Then
 - The `wait` job ignores check runs of its own workflow run, so it never
   waits for itself.
 - The `wait` job has no App key and runs no package manager code. It reads
-  check runs with `GITHUB_TOKEN`. The caller must grant `checks: read` in
-  `permissions`, as in the example below.
+  check runs with `GITHUB_TOKEN`. Every caller must grant `checks: read` in
+  `permissions`, as in the example below, even when it sets no
+  `required-checks`. GitHub checks the permissions of a reusable workflow's
+  jobs against the caller's grant before any job runs, so a caller without it
+  fails at startup even when `wait` is skipped.
 - `merge` and `dispatch` run when `build` or `wait` succeeded, and not when
   either failed or the run was cancelled. `dispatch` does not depend on
   `merge`, so the refresh starts even when the merge needed auto-merge.
@@ -241,11 +244,12 @@ To opt a spoke in:
          contents: write
          pull-requests: write
          actions: write
+         checks: read
    ```
 
-   If the docs build needs more than `yarn build`, add
-   `required-checks: "docs site build"` (the name of your CI check) to
-   `with`, and `checks: read` to `permissions`.
+   `checks: read` is required in every caller. If the docs build needs more
+   than `yarn build`, also add `required-checks: "docs site build"` (the name
+   of your CI check) to `with`.
 
 3. Make sure the deploy workflow builds and deploys when it runs by hand on a
    refresh tag. Its jobs often check `github.event_name == 'push'`; also

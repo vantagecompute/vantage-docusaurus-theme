@@ -23,8 +23,13 @@
 #                        - `wait`: when the caller sets `required-checks`, the
 #                          spoke's own CI check for the docs build is the proof.
 #                          Use it when the build needs more than `yarn build`
-#                          (a toolchain, a private module). The caller then
-#                          needs `checks: read`. No build runs here.
+#                          (a toolchain, a private module). No build runs here.
+#                      Every caller must grant `checks: read`, whether or not
+#                      it sets `required-checks`: the `wait` job asks for it,
+#                      and GitHub checks a reusable workflow's job permissions
+#                      against the caller's grant before any job runs, so a
+#                      caller without it fails at startup even when `wait` is
+#                      skipped.
 #                      The merge is pinned to the head commit that was checked.
 #   workflow_dispatch  refresh now (`just refresh-spokes` in the theme repo
 #                      starts this in every spoke).
@@ -77,7 +82,8 @@ on:
           request head before the merge and the refresh. When set, this
           workflow does not run `build`: it waits for these checks instead. A
           missing, failed, cancelled or skipped check, or a timeout, means no
-          merge and no refresh. The caller must grant `checks: read`. Empty
+          merge and no refresh. Every caller must grant `checks: read`, even with
+          this empty (see the header). Empty
           (the default) builds the docs here with build-command.
         type: string
         default: ""

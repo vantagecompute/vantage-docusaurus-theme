@@ -13,6 +13,13 @@ reusable workflow `.github/workflows/spoke-theme-update.yml` (the hub uses
 `theme-automerge.yml`). See
 [Installation: theme patch releases in a spoke](https://docs.vantagecompute.ai/developer/docusaurus-theme/installation#theme-patch-releases-in-a-spoke).
 
+Every spoke caller must grant `checks: read`, even one that builds the docs in
+the workflow: the new `wait` job asks for it, and without it the run fails at
+startup. A spoke whose docs build needs more than `yarn build` also sets
+`required-checks` (names of its own CI checks). The workflow then waits for
+those checks on the pull request head instead of building, and pins the merge
+to that head.
+
 The spoke workflow can use the CI GitHub App's key to push the refresh tag.
 The hub workflow uses the theme publisher App's key to merge the theme patch
 pull request, after the checks you name have passed. Store each key only as a

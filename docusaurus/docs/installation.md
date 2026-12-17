@@ -123,13 +123,49 @@ pass, but nobody looks at the result in the spoke before it is published.
 The workflow runs in two ways:
 
 1. **A Dependabot pull request** that bumps the theme alone, by a patch
-   version. The workflow builds the site and merges the pull request (so
-   `main` keeps the new lockfile). If `main` has merge rules, it turns on
-   auto-merge instead. Then it starts the caller workflow again on `main`,
-   with `workflow_dispatch`. The pull request run itself makes no refresh.
+   version. The workflow checks the pull request (see "How the pull request
+   is checked" below) and merges it, so `main` keeps the new lockfile. If
+   `main` has merge rules, it turns on auto-merge instead. The merge is
+   pinned to the head commit that was checked (`--match-head-commit`), for
+   the direct merge and for auto-merge. Then it starts the caller workflow
+   again on `main`, with `workflow_dispatch`. The pull request run itself
+   makes no refresh.
 2. **By hand**, with `workflow_dispatch`. It makes the refresh at once, with
    no pull request. `just refresh-spokes` in this repository starts it in
    every spoke after a theme release.
+
+#### How the pull request is checked
+
+By default the `build` job runs `build-command` (`yarn build`) in `docs-dir`.
+That works for a plain docs build. It fails when the site build needs more
+than that, for example a Go toolchain and a private module that the
+reusable workflow must not hold a token for.
+
+For such a spoke, set the input `required-checks`. It is a comma separated
+list of names of GitHub Actions checks of the spoke's own CI, for example
+`docs site build`. Then the workflow runs no `build`. The `wait` job waits
+until every named check has succeeded on the pull request head commit. Then
+`merge` and `dispatch` run, as with `build`.
+
+- The wait fails closed. A check that is missing, failed, cancelled, skipped
+  or neutral, a check that comes from another app than GitHub Actions, or a
+  timeout (`checks-timeout-minutes`, default 30) means no merge and no
+  refresh.
+- The `wait` job ignores check runs of its own workflow run, so it never
+  waits for itself.
+- The `wait` job has no App key and runs no package manager code. It reads
+  check runs with `GITHUB_TOKEN`. Every caller must grant `checks: read` in
+  `permissions`, as in the example below, even when it sets no
+  `required-checks`. GitHub checks the permissions of a reusable workflow's
+  jobs against the caller's grant before any job runs, so a caller without it
+  fails at startup even when `wait` is skipped.
+- `merge` and `dispatch` run when `build` or `wait` succeeded, and not when
+  either failed or the run was cancelled. `dispatch` does not depend on
+  `merge`, so the refresh starts even when the merge needed auto-merge.
+
+The check is matched by name, so a person with write access could add a
+workflow that reports the same name. Protect `main` and its workflow files
+with a ruleset.
 
 Only a `workflow_dispatch` run makes the refresh, in three jobs:
 
@@ -208,7 +244,12 @@ To opt a spoke in:
          contents: write
          pull-requests: write
          actions: write
+         checks: read
    ```
+
+   `checks: read` is required in every caller. If the docs build needs more
+   than `yarn build`, also add `required-checks: "docs site build"` (the name
+   of your CI check) to `with`.
 
 3. Make sure the deploy workflow builds and deploys when it runs by hand on a
    refresh tag. Its jobs often check `github.event_name == 'push'`; also

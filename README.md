@@ -20,9 +20,10 @@ startup. A spoke whose docs build needs more than `yarn build` also sets
 those checks on the pull request head instead of building, and pins the merge
 to that head.
 
-The spoke workflow can use the CI GitHub App's key to push the refresh tag.
-The hub workflow uses the theme publisher App's key to merge the theme patch
-pull request, after the checks you name have passed. Store each key only as a
+A spoke with a tag ruleset uses the theme publisher App's key to push the
+refresh tag. Other spokes need no key. The hub workflow uses the same App to
+merge the theme patch pull request, after the checks you name have passed.
+Store the key only as a
 secret of a protected environment (`docs-refresh` for a spoke,
 `theme-automerge` for the hub) with a deployment branch rule for `main` only.
 Do not store it as a repository secret or as a Dependabot secret: a pull

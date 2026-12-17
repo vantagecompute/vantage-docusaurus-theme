@@ -98,7 +98,7 @@ on:
       app-client-id:
         description: "Client ID of the GitHub App that pushes the refresh tag (used only with app-private-key)"
         type: string
-        default: "4995988"
+        default: Iv23likmKYFG8vGEJSZT
       environment:
         description: >-
           Environment of the calling repository that the tag push job runs in.

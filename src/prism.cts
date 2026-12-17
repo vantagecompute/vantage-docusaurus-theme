@@ -14,6 +14,8 @@
  * fails the build rather than shipping.
  */
 
+import {color} from '@vantagecompute/design-tokens';
+
 /**
  * The subset of prism-react-renderer's PrismTheme that Docusaurus reads.
  * Declared locally so the package does not take a dependency for a type.
@@ -50,7 +52,7 @@ export const LIGHT_CODE_PALETTE: Readonly<Palette> = {
   plain: '#1f2547',
   background: '#f4f5fb',
   comment: '#545c78',
-  keyword: '#4338ca',
+  keyword: color['purple-hover'],
   string: '#0f6b63',
   function: '#6d28d9',
   number: '#9a4208',

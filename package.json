@@ -29,6 +29,7 @@
     }
   },
   "dependencies": {
+    "@vantagecompute/design-tokens": "github:vantagecompute/vantage-design#v0.1.0",
     "clsx": "^2.1.1",
     "pagefind": "^1.6.0",
     "unist-util-visit": "^5.1.0"

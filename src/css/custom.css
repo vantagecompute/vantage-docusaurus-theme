@@ -9,6 +9,9 @@
 /* ── Fonts ─────────────────────────────────────────────────────────── */
 @import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 
+/* The brand values (--vantage-color-*) the accent below is built from. */
+@import '@vantagecompute/design-tokens/tokens.css';
+
 @font-face {
   font-family: 'Satoshi';
   src: url('/fonts/Satoshi-Regular.woff') format('woff');
@@ -65,14 +68,15 @@
   --ink-50:  #f4f5fb;
   --paper:   #fbfbfd;
 
-  /* Iris  -  primary accent */
-  --iris-900: #312e81;
-  --iris-700: #4338ca;
-  --iris-600: #5046e5;
-  --iris-500: #6366f1;
-  --iris-200: #c7d2fe;
-  --iris-100: #e0e2fb;
-  --iris-50:  #eef0fe;
+  /* Iris  -  primary accent, from the brand tokens. As text, --iris-700 is
+     6.42:1 at worst (on --ink-50) and --iris-600 is 5.07:1. */
+  --iris-900: var(--vantage-color-ink);
+  --iris-700: var(--vantage-color-purple-hover);
+  --iris-600: var(--vantage-color-purple);
+  --iris-500: var(--vantage-color-purple);
+  --iris-200: var(--vantage-color-lav-border);
+  --iris-100: var(--vantage-color-lav-100);
+  --iris-50:  var(--vantage-color-lav-50);
 
   /* Status */
   --green-700: #15803d;
@@ -97,18 +101,19 @@
   --vantage-purple-dark: var(--iris-900);
   --vantage-button: var(--iris-500);
   /* Primary button fills. White text sits on these, so they must stay dark
-     enough for 4.5:1 in both modes. */
-  --vantage-button-fill: var(--iris-700);
-  --vantage-button-fill-hover: var(--iris-600);
+     enough for 4.5:1 in both modes: 5.52:1 at rest, 6.98:1 on hover. */
+  --vantage-button-fill: var(--vantage-color-purple);
+  --vantage-button-fill-hover: var(--vantage-color-purple-hover);
 
-  /* Infima  -  primary mapped to iris */
-  --ifm-color-primary: #5046e5;
-  --ifm-color-primary-dark: #4338ca;
-  --ifm-color-primary-darker: #3f33c0;
-  --ifm-color-primary-darkest: #312e81;
-  --ifm-color-primary-light: #6366f1;
-  --ifm-color-primary-lighter: #818cf8;
-  --ifm-color-primary-lightest: #a5b4fc;
+  /* Infima  -  primary on the brand purple. A shade with no token is mixed
+     from the two tokens beside it. As text (the active tab) it is 5.34:1. */
+  --ifm-color-primary: var(--vantage-color-purple);
+  --ifm-color-primary-dark: var(--vantage-color-purple-hover);
+  --ifm-color-primary-darker: color-mix(in srgb, var(--vantage-color-purple-hover) 80%, var(--vantage-color-ink));
+  --ifm-color-primary-darkest: var(--vantage-color-ink);
+  --ifm-color-primary-light: color-mix(in srgb, var(--vantage-color-purple) 75%, var(--vantage-color-lilac));
+  --ifm-color-primary-lighter: color-mix(in srgb, var(--vantage-color-purple) 50%, var(--vantage-color-lilac));
+  --ifm-color-primary-lightest: var(--vantage-color-lilac);
 
   /* Infima  -  typography */
   --ifm-font-family-base: 'Satoshi', 'Open Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -162,12 +167,12 @@
   --ifm-alert-padding-vertical: 14px;
   --ifm-alert-padding-horizontal: 16px;
 
-  --docusaurus-highlighted-code-line-bg: rgba(99, 102, 241, 0.12);
+  --docusaurus-highlighted-code-line-bg: color-mix(in srgb, var(--vantage-color-purple) 12%, transparent);
 }
 
 /* ── Dark theme ────────────────────────────────────────────────────── */
 [data-theme='dark'] {
-  --paper: #0b1020;
+  --paper: var(--vantage-color-smoke-base);
   --ink-900: #f4f5fb;
   --ink-700: #d4d8e9;
   --ink-500: #9aa1bd;
@@ -177,28 +182,31 @@
   --ink-100: #1f2547;
   --ink-50:  #161a36;
 
-  --iris-700: #818cf8;
-  --iris-600: #6366f1;
-  --iris-500: #818cf8;
-  --iris-100: rgba(129, 140, 248, 0.15);
-  --iris-50:  rgba(129, 140, 248, 0.10);
+  /* Lilac, the brand accent for dark grounds. As text it is 5.50:1 at worst
+     (on its own 10% tint over a surface). The brand purple is never text
+     here: 2.69 to 3.66:1 on the dark grounds. */
+  --iris-700: var(--vantage-color-lilac);
+  --iris-600: var(--vantage-color-lilac);
+  --iris-500: var(--vantage-color-lilac);
+  --iris-100: color-mix(in srgb, var(--vantage-color-lilac) 15%, transparent);
+  --iris-50:  color-mix(in srgb, var(--vantage-color-lilac) 10%, transparent);
 
   --vantage-purple: var(--iris-700);
   --vantage-purple-dark: var(--iris-900);
   --vantage-button: var(--iris-500);
-  /* The dark palette lightens --iris-700 to #818cf8 for links and accents,
-     which put white button text at 2.98:1 (4.47:1 on hover). Buttons keep
-     the deeper purples instead: 6.27:1 at rest, 7.9:1 on hover. */
-  --vantage-button-fill: #5046e5;
-  --vantage-button-fill-hover: #4338ca;
+  /* The dark palette lightens --iris-700 to lilac for links and accents,
+     which would put white button text at 2.33:1. Buttons keep the brand
+     purples instead: 5.52:1 at rest, 6.98:1 on hover. */
+  --vantage-button-fill: var(--vantage-color-purple);
+  --vantage-button-fill-hover: var(--vantage-color-purple-hover);
 
-  --ifm-color-primary: #818cf8;
-  --ifm-color-primary-dark: #6366f1;
-  --ifm-color-primary-darker: #5046e5;
-  --ifm-color-primary-darkest: #4338ca;
-  --ifm-color-primary-light: #a5b4fc;
-  --ifm-color-primary-lighter: #c7d2fe;
-  --ifm-color-primary-lightest: #e0e2fb;
+  --ifm-color-primary: var(--vantage-color-lilac);
+  --ifm-color-primary-dark: color-mix(in srgb, var(--vantage-color-lilac) 50%, var(--vantage-color-purple));
+  --ifm-color-primary-darker: var(--vantage-color-purple);
+  --ifm-color-primary-darkest: var(--vantage-color-purple-hover);
+  --ifm-color-primary-light: color-mix(in srgb, var(--vantage-color-lilac) 50%, var(--vantage-color-lav-border));
+  --ifm-color-primary-lighter: var(--vantage-color-lav-border);
+  --ifm-color-primary-lightest: var(--vantage-color-lav-100);
 
   --ifm-background-color: var(--paper);
   --ifm-background-surface-color: #161a36;
@@ -210,15 +218,23 @@
   --ifm-code-background: var(--ink-100);
   --ifm-pre-background: #060919;
 
-  --ifm-link-color: #a5b4fc;
-  --ifm-link-hover-color: #c7d2fe;
+  /* White on hover, as the website does with its lilac links: 14.85:1 at
+     worst (on --ink-100). */
+  --ifm-link-color: var(--iris-700);
+  --ifm-link-hover-color: var(--vantage-color-white);
 
   --ifm-menu-color: var(--ink-500);
-  --ifm-menu-color-active: #c7d2fe;
+  --ifm-menu-color-active: var(--iris-700);
   --ifm-menu-color-background-active: var(--iris-50);
   --ifm-menu-color-background-hover: var(--ink-50);
 
-  --docusaurus-highlighted-code-line-bg: rgba(129, 140, 248, 0.18);
+  --docusaurus-highlighted-code-line-bg: color-mix(in srgb, var(--vantage-color-lilac) 18%, transparent);
+}
+
+/* Infima declares the dark page color on html[data-theme='dark'], which
+   outranks the block above, so the theme's ground is restated there. */
+html[data-theme='dark'] {
+  --ifm-background-color: var(--paper);
 }
 
 /* ── Body ──────────────────────────────────────────────────────────── */
@@ -509,7 +525,7 @@ article table td:first-child code {
 .markdown li::marker {
   /* ink-300 was 2.5:1 against the page in both modes. ink-400 is the ramp's
      fixed point (#6b7494 in both modes) and clears the 3:1 non-text floor:
-     4.6:1 light, 4.1:1 dark. It stays decoration-only; see the note on
+     4.6:1 light, 4.4:1 dark. It stays decoration-only; see the note on
      .sidebar-section-label for why it is not used for text. */
   color: var(--ink-400);
 }
@@ -642,8 +658,8 @@ html[data-theme='dark'] .provider-showcase-item {
 [data-theme='dark'] .theme-admonition-note,
 [data-theme='dark'] .alert--info,
 [data-theme='dark'] .theme-admonition-info {
-  background: rgba(99, 102, 241, 0.12) !important;
-  border-color: rgba(129, 140, 248, 0.3) !important;
+  background: color-mix(in srgb, var(--iris-500) 12%, transparent) !important;
+  border-color: color-mix(in srgb, var(--iris-500) 30%, transparent) !important;
   color: var(--ink-700) !important;
 }
 
@@ -689,7 +705,7 @@ html[data-theme='dark'] .provider-showcase-item {
 }
 
 [data-theme='dark'] .markdown blockquote {
-  background: rgba(99, 102, 241, 0.10);
+  background: var(--iris-50);
   color: var(--ink-700);
 }
 
@@ -700,7 +716,7 @@ html[data-theme='dark'] .provider-showcase-item {
   border: 1px solid var(--ink-100);
   border-radius: 14px;
   background:
-    radial-gradient(circle at top right, rgba(99, 102, 241, 0.10), transparent 34%),
+    radial-gradient(circle at top right, color-mix(in srgb, var(--iris-500) 10%, transparent), transparent 34%),
     linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(244, 245, 251, 0.96));
   box-shadow: var(--shadow-card);
 }
@@ -792,7 +808,9 @@ html[data-theme='dark'] .provider-showcase-item {
   width: 2.2rem;
   height: 2.2rem;
   border-radius: 999px;
-  background: var(--iris-700);
+  /* The button fill, not --iris-700: white on dark-mode lilac is 2.33:1, on
+     the fill 5.52:1 in both modes. */
+  background: var(--vantage-button-fill);
   color: #fff;
   font-size: 1.1rem;
   font-weight: 700;
@@ -838,8 +856,8 @@ html[data-theme='dark'] .provider-showcase-item {
 [data-theme='dark'] .guide-intro {
   border-color: var(--ink-100);
   background:
-    radial-gradient(circle at top right, rgba(129, 140, 248, 0.14), transparent 34%),
-    linear-gradient(180deg, rgba(22, 26, 54, 0.96), rgba(11, 16, 32, 0.98));
+    radial-gradient(circle at top right, color-mix(in srgb, var(--iris-500) 14%, transparent), transparent 34%),
+    linear-gradient(180deg, rgba(22, 26, 54, 0.96), color-mix(in srgb, var(--paper) 98%, transparent));
 }
 
 [data-theme='dark'] .guide-meta-card,
@@ -849,7 +867,7 @@ html[data-theme='dark'] .provider-showcase-item {
 }
 
 [data-theme='dark'] .guide-quick-links {
-  background: rgba(129, 140, 248, 0.10);
+  background: var(--iris-50);
 }
 
 [data-theme='dark'] .guide-note {
@@ -899,7 +917,9 @@ html[data-theme='dark'] .provider-showcase-item {
   --vantage-navbar-border:        rgba(255, 255, 255, 0.05);
   --vantage-navbar-shadow:        0 1px 0 rgba(15, 16, 32, 0.08);
   --vantage-navbar-text:          #ffffff;
-  --vantage-navbar-link-hover:    var(--iris-100);
+  /* A token, not --iris-100: the navbar is navy in both modes, and dark
+     --iris-100 is a 15% tint that measured 1.25:1 there; lav-100 is 14.65:1. */
+  --vantage-navbar-link-hover:    var(--vantage-color-lav-100);
   --vantage-navbar-logo-height:   2.25rem;
   --vantage-navbar-logo-hide-bp:  1024px;
   --vantage-navbar-brand-pl:      6px;
@@ -1344,7 +1364,7 @@ a.button--secondary:focus {
 
 [data-theme='dark'] .button--secondary:hover,
 [data-theme='dark'] a.button--secondary:hover {
-  color: #c7d2fe !important;
+  color: var(--iris-700) !important;
   background-color: var(--iris-50) !important;
   border-color: var(--iris-200) !important;
 }
@@ -1481,9 +1501,9 @@ details summary[onclick]:hover {
 
 [data-theme='dark'] {
   /* Core  -  ink palette is inverted in dark mode */
-  --docsearch-primary-color:          #818cf8;
+  --docsearch-primary-color:          var(--iris-700);
   --docsearch-text-color:             var(--ink-700);
-  --docsearch-highlight-color:        #818cf8;
+  --docsearch-highlight-color:        var(--iris-700);
   --docsearch-muted-color:            var(--ink-500);
   /* Backdrop */
   --docsearch-container-background:   rgba(0, 0, 0, 0.65);
@@ -1494,7 +1514,7 @@ details summary[onclick]:hover {
   /* Search input */
   --docsearch-searchbox-background:   #1f2547;
   --docsearch-searchbox-focus-background: #1f2547;
-  --docsearch-searchbox-shadow:       inset 0 0 0 1.5px #818cf8;
+  --docsearch-searchbox-shadow:       inset 0 0 0 1.5px var(--iris-700);
   /* Hits */
   --docsearch-hit-color:              var(--ink-700);
   --docsearch-hit-active-color:       #ffffff;
@@ -1504,7 +1524,7 @@ details summary[onclick]:hover {
   --docsearch-key-gradient:           none;
   --docsearch-key-shadow:             none;
   /* Footer */
-  --docsearch-footer-background:      #0b1020;
+  --docsearch-footer-background:      var(--paper);
   --docsearch-footer-shadow:          0 -1px 0 #1f2547;
 }
 
@@ -1745,11 +1765,11 @@ button.DocSearch-Button {
 .DocSearch-Form:focus-within {
   border-color: var(--docsearch-primary-color) !important;
   background: var(--docsearch-searchbox-focus-background) !important;
-  box-shadow: 0 0 0 3px rgba(67, 56, 202, 0.12) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--iris-700) 12%, transparent) !important;
 }
 
 [data-theme='dark'] .DocSearch-Form:focus-within {
-  box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.15) !important;
+  box-shadow: 0 0 0 3px var(--iris-100) !important;
 }
 
 .DocSearch-MagnifierLabel,
@@ -1812,8 +1832,10 @@ button.DocSearch-Button {
   transition: background 0.1s, border-color 0.1s !important;
 }
 
+/* The button purple, not --docsearch-primary-color: in dark mode that is
+   lilac, which puts the white text below at 2.16:1. Here it is 5.95:1. */
 .DocSearch-Hit[aria-selected='true'] a {
-  background: var(--docsearch-primary-color) !important;
+  background: var(--vantage-button-fill-hover) !important;
   border-color: transparent !important;
 }
 
@@ -1982,7 +2004,7 @@ article {
 }
 
 [data-theme='dark'] ::selection {
-  background: rgba(129, 140, 248, 0.3);
+  background: color-mix(in srgb, var(--iris-500) 30%, transparent);
   color: var(--ink-900);
 }
 
@@ -2003,7 +2025,7 @@ article {
 /* ── Sidebar section labels (Products / Platform / Reference / About) ─ */
 /* ink-500, not ink-400, for every muted label in the theme. ink-400 is the
    ramp's fixed point, #6b7494 in both modes, and as text it measures 4.46:1
-   on the light page, 4.24:1 on a light ink-50 surface and 3.68 to 4.10:1
+   on the light page, 4.24:1 on a light ink-50 surface and 3.68 to 4.38:1
    everywhere in dark, all under the 4.5:1 floor. ink-500 is mirrored
    (#4a5375 light, #9aa1bd dark) and clears 6.6:1 on every surface it is
    used on. ink-400 stays for decoration only: markers, separators, chevrons. */

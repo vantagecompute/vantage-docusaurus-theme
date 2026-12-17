@@ -82,6 +82,11 @@ docs-pin version:
 release version:
     #!/usr/bin/env bash
     set -euo pipefail
+    branch=$(git branch --show-current)
+    if [[ "$branch" != main ]]; then
+        echo "❌ Releases run from main only. You are on '${branch:-a detached commit}'."
+        exit 1
+    fi
     if [[ -n "$(git status --porcelain)" ]]; then
         echo "❌ Working tree is dirty. Commit or stash changes first."
         exit 1

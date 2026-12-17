@@ -185,7 +185,7 @@ with `GITHUB_TOKEN` starts no workflow, so no release workflow fires.
 
 The one exception is a spoke whose tag ruleset limits tag creation. A ruleset
 accepts only org Apps as bypass actors, not GitHub Actions, so there the
-caller passes the CI GitHub App's key as `app-private-key`, and the workflow
+caller passes the theme publisher App's key as `app-private-key`, and the workflow
 pushes the tag with that App's token. A tag pushed by an App does start push
 workflows. `docs-refresh/*` matches no release trigger such as `v*`, but a
 workflow that triggers on every tag must exclude it.
@@ -254,18 +254,21 @@ To opt a spoke in:
 3. Make sure the deploy workflow builds and deploys when it runs by hand on a
    refresh tag. Its jobs often check `github.event_name == 'push'`; also
    accept `startsWith(github.ref, 'refs/tags/docs-refresh/')`.
-4. If a tag ruleset limits who can create tags:
+4. Only if a tag ruleset limits who can create tags. Without one, the spoke
+   needs no App, key or environment: `GITHUB_TOKEN` pushes the tag.
    1. Exclude `refs/tags/docs-refresh/*` from that ruleset.
    2. Add a ruleset for `refs/tags/docs-refresh/*` that limits creation,
-      update and deletion, with the CI GitHub App (App id 4995988) as the
-      bypass actor.
+      update and deletion, with the theme publisher App
+      (`vantage-docusaurus-theme-publisher`, App id 6154707) as the bypass
+      actor. Install the App on the repository first: GitHub rejects a bypass
+      actor that is not installed.
    3. Create the `docs-refresh` environment in the spoke (Settings,
       Environments). Under "Deployment branches and tags", choose "Selected
       branches and tags" and add the branch `main` only. Add no reviewers.
-   4. Store the key as a secret of that environment, not of the repository
-      and not as a Dependabot secret.
+   4. Store the App's private key as the secret `DOCS_REFRESH_APP_KEY` of that
+      environment, not of the repository and not as a Dependabot secret.
    5. Pass the key by name in the caller:
-      `secrets: {app-private-key: ${{ secrets.VANTAGE_CI_APP_PRIVATE_KEY }}}`.
+      `secrets: {app-private-key: ${{ secrets.DOCS_REFRESH_APP_KEY }}}`.
       The caller job cannot set `environment`. The `push` job of the reusable
       workflow sets it, and GitHub then gives that job the environment's
       value. The `environment` input changes the name.

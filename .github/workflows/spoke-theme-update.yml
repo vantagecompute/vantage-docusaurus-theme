@@ -16,8 +16,16 @@
 #
 # Two ways in, from the spoke's caller workflow (see docs/installation.md):
 #   pull_request       a Dependabot PR that bumps the theme alone by a patch:
-#                      build it, merge it, then start the caller workflow on
-#                      the default branch with workflow_dispatch.
+#                      check it, merge it, then start the caller workflow on
+#                      the default branch with workflow_dispatch. "Check" is
+#                      one of two things:
+#                        - `build`: this workflow builds the docs (the default).
+#                        - `wait`: when the caller sets `required-checks`, the
+#                          spoke's own CI check for the docs build is the proof.
+#                          Use it when the build needs more than `yarn build`
+#                          (a toolchain, a private module). The caller then
+#                          needs `checks: read`. No build runs here.
+#                      The merge is pinned to the head commit that was checked.
 #   workflow_dispatch  refresh now (`just refresh-spokes` in the theme repo
 #                      starts this in every spoke).
 #
@@ -62,8 +70,23 @@ on:
         description: "Theme version to refresh to (workflow_dispatch only; empty = latest on npm)"
         type: string
         default: ""
+      required-checks:
+        description: >-
+          Names of GitHub Actions checks of the spoke's own CI, separated by
+          commas (for example "docs site build"), that must succeed on the pull
+          request head before the merge and the refresh. When set, this
+          workflow does not run `build`: it waits for these checks instead. A
+          missing, failed, cancelled or skipped check, or a timeout, means no
+          merge and no refresh. The caller must grant `checks: read`. Empty
+          (the default) builds the docs here with build-command.
+        type: string
+        default: ""
+      checks-timeout-minutes:
+        description: "How long to wait for required-checks"
+        type: string
+        default: "30"
       merge:
-        description: "Merge the Dependabot PR after the build passes"
+        description: "Merge the Dependabot PR after the build (or the required checks) passes"
         type: boolean
         default: true
       app-client-id:
@@ -150,7 +173,7 @@ jobs:
 
   build:
     needs: decide
-    if: needs.decide.outputs.run == 'true' && github.event_name == 'pull_request'
+    if: needs.decide.outputs.run == 'true' && github.event_name == 'pull_request' && inputs.required-checks == ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -176,23 +199,63 @@ jobs:
           BUILD_COMMAND: ${{ inputs.build-command }}
         run: bash -c "$BUILD_COMMAND"
 
+  # Used instead of `build` when the caller sets required-checks: wait for the
+  # spoke's own CI checks on the pull request head. GITHUB_TOKEN with
+  # checks: read, no App key, no checkout of the spoke, no package manager
+  # code. The script comes from this repository at the commit this workflow
+  # was called at (the same pin as the .github choice script in `plan`).
+  wait:
+    needs: decide
+    if: needs.decide.outputs.run == 'true' && github.event_name == 'pull_request' && inputs.required-checks != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - name: Fetch the wait script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .theme-scripts
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Wait for the required checks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          REQUIRED_CHECKS: ${{ inputs.required-checks }}
+          TIMEOUT_MINUTES: ${{ inputs.checks-timeout-minutes }}
+          OWN_RUN_ID: ${{ github.run_id }}
+        run: bash .theme-scripts/.github/scripts/wait-for-checks.sh
+
+  # `build` and `wait` exclude each other, so one of them is skipped. Run when
+  # the one that ran succeeded, and never when either failed or the run was
+  # cancelled. When `decide` says no, both are skipped and this is skipped too.
   merge:
-    needs: build
-    if: inputs.merge && github.event_name == 'pull_request'
+    needs: [build, wait]
+    if: >-
+      !cancelled() && !failure() && inputs.merge && github.event_name == 'pull_request'
+      && (needs.build.result == 'success' || needs.wait.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
     steps:
+      # --match-head-commit: GitHub merges nothing if the head is no longer
+      # the commit that was checked, for the direct merge and for --auto.
       - name: Merge the pull request
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          if gh pr merge --squash "$PR_URL"; then
+          if gh pr merge --squash --match-head-commit "$HEAD" "$PR_URL"; then
             echo "Merged."
-          elif gh pr merge --auto --squash "$PR_URL"; then
+          elif gh pr merge --auto --squash --match-head-commit "$HEAD" "$PR_URL"; then
             echo "::notice::main has merge rules; auto-merge is on and the PR merges when they pass."
           else
             echo "::warning::Could not merge or enable auto-merge. Merge the PR by hand so main keeps the new lockfile."
@@ -204,8 +267,10 @@ jobs:
   # holds the key accepts the default branch only. A workflow_dispatch sent
   # with GITHUB_TOKEN does start a run, and that run uses main's workflow file.
   dispatch:
-    needs: [decide, build]
-    if: github.event_name == 'pull_request'
+    needs: [decide, build, wait]
+    if: >-
+      !cancelled() && !failure() && github.event_name == 'pull_request'
+      && (needs.build.result == 'success' || needs.wait.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       actions: write

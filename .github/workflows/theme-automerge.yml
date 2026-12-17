@@ -1,7 +1,7 @@
-# Reusable workflow: turn on auto-merge for a Dependabot pull request that
-# bumps @vantagecompute/docusaurus-theme by a patch version (0.5.7 -> 0.5.8).
-# Anything else (another package, a grouped bump, a minor or major theme bump)
-# is left for a human.
+# Reusable workflow: merge a Dependabot pull request that bumps
+# @vantagecompute/docusaurus-theme by a patch version (0.5.7 -> 0.5.8), once
+# the checks you name have passed. Anything else (another package, a grouped
+# bump, a minor or major theme bump) is left for a human.
 #
 # A consumer opts in with a small caller workflow:
 #
@@ -21,12 +21,15 @@
 #       uses: vantagecompute/vantage-docusaurus-theme/.github/workflows/theme-automerge.yml@<sha>
 #       with:
 #         pr-number: ${{ inputs.pr-number || '' }}
+#         app-client-id: Iv23likmKYFG8vGEJSZT
+#         required-checks: docs-build
 #       permissions:
 #         contents: read
 #         pull-requests: read
 #         actions: write
+#         checks: read
 #       secrets:
-#         app-private-key: ${{ secrets.VANTAGE_CI_APP_PRIVATE_KEY }}
+#         app-private-key: ${{ secrets.DOCS_REFRESH_APP_KEY }}
 #
 # Two ways in, both from that caller:
 #   pull_request       Uses GITHUB_TOKEN only. If the pull request looks like a
@@ -35,9 +38,16 @@
 #                      the pull request number. It holds no App key.
 #   workflow_dispatch  The `merge` job. It trusts neither the pull request run
 #                      nor the number: it reads the pull request again from
-#                      the API and checks it (see the job). Then it makes an
-#                      App token and turns on auto-merge, pinned to the head
-#                      commit it checked.
+#                      the API and checks it (see the job). Then it waits for
+#                      the checks named in `required-checks` on the head
+#                      commit, reads the pull request once more, makes an App
+#                      token, and merges with the REST endpoint, pinned to
+#                      the head commit it checked.
+#
+# This workflow does not use `gh pr merge --auto`. It waits for the checks
+# itself, so the repository needs neither "Allow auto-merge" nor a required
+# status check on the default branch, and there is no auto-merge that stays
+# on after a later push.
 #
 # Why an App token: a merge made with GITHUB_TOKEN does not start `push`
 # workflows, so the docs deploy on main would never run.
@@ -53,22 +63,21 @@
 #     cannot start the `merge` job or read the key.
 #   - The `merge` job checks out nothing and runs no npm or yarn code. It
 #     runs gh, jq and awk, and one action pinned by SHA that makes the token.
+#   - The token has Contents: write on this repository and nothing else.
+#     Merging a pull request through the REST endpoint needs Contents write,
+#     not Pull requests write (GitHub docs, "Permissions required for GitHub
+#     Apps", section "Repository permissions for Contents").
 #
 # Requirements in the consumer repository:
-#   - "Allow auto-merge" is on, and main has at least one required status
-#     check that builds the docs. Auto-merge waits for that check.
 #   - The environment above exists, with the branch rule and the key.
-#   - The CI GitHub App is installed on the repository with Contents and Pull
-#     requests read/write.
+#   - The App is installed on the repository with Contents read/write and
+#     Metadata read, and the App can bypass any ruleset that blocks the merge
+#     (as an actor with bypass mode "pull_request").
+#   - The caller grants `checks: read`, so the job can read the check runs.
 #
-# Known limit: --match-head-commit pins the head only at the moment auto-merge
-# is turned on. GitHub keeps auto-merge on when a person with write access
-# pushes to the pull request later. For that case the `request` job starts a
-# recheck on every later pull request event, and the `merge` job turns
-# auto-merge off if the pull request no longer passes. That recheck starts
-# from a pull request run, so it stops mistakes, not a person with write
-# access who also edits the caller workflow in the same push. Protect main
-# with a ruleset for that.
+# Known limit: the checks are matched by name and by the GitHub Actions app.
+# A person with write access can add a workflow that reports the same name.
+# Protect the default branch (and its workflow files) with a ruleset for that.
 
 name: Theme auto-merge
 
@@ -87,10 +96,22 @@ on:
         description: "squash, merge or rebase (must be allowed in the repository)"
         type: string
         default: squash
-      client-id:
+      app-client-id:
         description: "Client ID of the GitHub App that performs the merge"
         type: string
-        default: "4995988"
+        required: true
+      required-checks:
+        description: >-
+          Names of the GitHub Actions checks that must succeed on the head
+          commit before the merge, separated by commas (for example
+          docs-build). A missing, failed, cancelled or skipped check, or a
+          timeout, means no merge.
+        type: string
+        required: true
+      checks-timeout-minutes:
+        description: "How long to wait for the required checks"
+        type: string
+        default: "30"
       environment:
         description: >-
           Environment of the calling repository that the merge job runs in.
@@ -126,10 +147,8 @@ jobs:
       pull-requests: read
       actions: write
     steps:
-      # Not needed for a recheck: the merge job decides that on its own.
       - name: Read the Dependabot metadata
         id: metadata
-        if: github.event.pull_request.auto_merge == null
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -139,15 +158,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NAMES: ${{ steps.metadata.outputs.dependency-names }}
           UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
-          AUTO_MERGE_ON: ${{ github.event.pull_request.auto_merge != null }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          if [ "$AUTO_MERGE_ON" = true ]; then
-            why="auto-merge is already on, so the pull request is checked again"
-          elif [ "$NAMES" = "$THEME" ] && [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
+          if [ "$NAMES" = "$THEME" ] && [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
             why="theme patch bump"
           else
             echo "Not a theme patch bump (dependencies: '$NAMES', update type: '$UPDATE_TYPE'). Leaving it for review."
@@ -176,9 +192,16 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
+    timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: read
+      checks: read
+    # A newer run for the same pull request (Dependabot rebased it) replaces
+    # an older one that is still waiting for checks on a head that is gone.
+    concurrency:
+      group: theme-automerge-${{ github.repository }}-${{ inputs.pr-number }}
+      cancel-in-progress: true
     steps:
       # Everything below the pull request read is addressed by commit SHA, so
       # what is checked is exactly the head that the merge is pinned to.
@@ -215,17 +238,17 @@ jobs:
           dir="${DOCS_DIR%/}/"
           dir="${dir#./}"
 
-          # A pull request that fails a check is refused, not an error yet:
-          # the next steps may still have to turn auto-merge off.
           refuse() {
             local reason
             reason=$(printf '%s' "$1" | tr -d '\r\n')
             echo "::error::Pull request #$PR_NUMBER refused: $reason"
             {
-              echo "verdict=refuse"
-              echo "reason=$reason"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
+              echo "### Theme auto-merge refused"
+              echo ""
+              echo "- Pull request: #$PR_NUMBER"
+              echo "- Reason: $reason"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           }
 
           gh api "$api/pulls/$PR_NUMBER" > "$tmp/pr.json"
@@ -235,12 +258,6 @@ jobs:
             echo "::error::Could not read the head and base commits of #$PR_NUMBER."
             exit 1
           fi
-          {
-            echo "head=$head"
-            echo "auto-on=$(jq -r '.auto_merge != null' "$tmp/pr.json")"
-            echo "enabled-by=$(jq -r '.auto_merge.enabled_by.login // ""' "$tmp/pr.json")"
-          } >> "$GITHUB_OUTPUT"
-
           jq -e '.user.login == "dependabot[bot]" and .user.type == "Bot"' "$tmp/pr.json" >/dev/null \
             || refuse "the author is not dependabot[bot]"
           jq -e '.state == "open"' "$tmp/pr.json" >/dev/null \
@@ -305,53 +322,115 @@ jobs:
           fi
 
           {
-            echo "verdict=ok"
+            echo "head=$head"
             echo "old=$old"
             echo "new=$new"
           } >> "$GITHUB_OUTPUT"
           echo "Pull request #$PR_NUMBER at $head is a theme patch bump, $old -> $new."
 
-      # A token is needed to turn auto-merge on for a pull request that
-      # passed, or off for one that was refused while auto-merge is on.
       # `if` cannot read secrets, so this step turns "is there a key" into an
-      # output.
-      - name: Decide what to do
-        id: plan
+      # early, readable failure.
+      - name: Check that the App key is present
         env:
-          VERDICT: ${{ steps.check.outputs.verdict }}
-          AUTO_ON: ${{ steps.check.outputs.auto-on }}
           HAS_APP_KEY: ${{ secrets.app-private-key != '' }}
         run: |
           set -euo pipefail
-          action=none
-          if [ "$VERDICT" = ok ] && [ "$AUTO_ON" != true ]; then action=enable; fi
-          if [ "$VERDICT" = refuse ] && [ "$AUTO_ON" = true ]; then action=disable; fi
-          if [ "$VERDICT" = ok ] && [ "$AUTO_ON" = true ]; then
-            echo "::notice::Auto-merge is already on, and the pull request still passes. Nothing to do."
-          fi
-          if [ "$action" != none ] && [ "$HAS_APP_KEY" != true ]; then
+          if [ "$HAS_APP_KEY" != true ]; then
             echo "::error::app-private-key is empty. Store the key as a secret of this job's environment, and pass it by name in the caller."
             exit 1
           fi
-          echo "action=$action" >> "$GITHUB_OUTPUT"
 
+      # Wait for the named checks on the head commit. This reads check runs
+      # with GITHUB_TOKEN (checks: read). A check counts only when it comes
+      # from the GitHub Actions app, so a commit status or a check from
+      # another app cannot pass for it. Fail closed: only "success" passes.
+      - name: Wait for the required checks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD: ${{ steps.check.outputs.head }}
+          REQUIRED_CHECKS: ${{ inputs.required-checks }}
+          TIMEOUT_MINUTES: ${{ inputs.checks-timeout-minutes }}
+          POLL_INTERVAL: "20"
+        run: |
+          set -euo pipefail
+          tmp="${RUNNER_TEMP:-/tmp}"
+          if [[ ! "$TIMEOUT_MINUTES" =~ ^[1-9][0-9]{0,2}$ ]]; then
+            echo "::error::checks-timeout-minutes must be a whole number of minutes, got '$TIMEOUT_MINUTES'"
+            exit 1
+          fi
+          if [[ ! "$POLL_INTERVAL" =~ ^[0-9]+$ ]]; then
+            echo "::error::POLL_INTERVAL must be a whole number of seconds"
+            exit 1
+          fi
+          # Trim each name, drop empty ones.
+          names=$(printf '%s' "$REQUIRED_CHECKS" | jq -Rc 'split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')
+          if [ "$(jq 'length' <<<"$names")" -lt 1 ]; then
+            echo "::error::required-checks names no check. Name at least one, for example docs-build."
+            exit 1
+          fi
+
+          deadline=$((SECONDS + TIMEOUT_MINUTES * 60))
+          while :; do
+            # filter=latest (the default) keeps the newest run of each name.
+            gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" \
+              --jq '.check_runs[]' | jq -s '.' > "$tmp/check-runs.json"
+            states=$(jq -r --argjson req "$names" '
+              map(select(.app.slug == "github-actions")) as $runs
+              | [ $req[] as $n
+                  | ($runs | map(select(.name == $n))) as $m
+                  | if ($m | length) == 0 then "\($n)=missing"
+                    elif ($m | any(.status != "completed")) then "\($n)=pending"
+                    elif ($m | all(.conclusion == "success")) then "\($n)=success"
+                    else "\($n)=\($m | map(.conclusion) | join("/"))" end ]
+              | .[]' "$tmp/check-runs.json")
+            echo "Checks on $HEAD:"
+            while IFS= read -r line; do echo "  $line"; done <<<"$states"
+            bad=$(grep -Ev '=(success|pending|missing)$' <<<"$states" || true)
+            if [ -n "$bad" ]; then
+              echo "::error::A required check did not succeed: $(tr '\n' ' ' <<<"$bad")"
+              exit 1
+            fi
+            if ! grep -Evq '=success$' <<<"$states"; then
+              echo "All required checks succeeded."
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::Timed out after $TIMEOUT_MINUTES minutes waiting for: $(grep -Ev '=success$' <<<"$states" | tr '\n' ' ')"
+              exit 1
+            fi
+            sleep "$POLL_INTERVAL"
+          done
+
+      # The checks took a while. Read the pull request again: the head must
+      # still be the commit that was validated and that the checks ran on.
+      - name: Confirm the head did not move
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr-number }}
+          HEAD: ${{ steps.check.outputs.head }}
+        run: |
+          set -euo pipefail
+          now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.state, .head.sha] | @tsv')
+          if [ "$now" != "$(printf 'open\t%s' "$HEAD")" ]; then
+            echo "::error::Pull request #$PR_NUMBER changed while the checks ran (now: $now). Not merging."
+            exit 1
+          fi
+
+      # Contents: write on this repository only. The merge endpoint needs no
+      # Pull requests permission.
       - name: Create a GitHub App token
         id: app-token
-        if: steps.plan.outputs.action != 'none'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ inputs.client-id }}
+          client-id: ${{ inputs.app-client-id }}
           private-key: ${{ secrets.app-private-key }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
-          permission-pull-requests: write
 
-      # --match-head-commit: GitHub refuses if the head is no longer the
-      # commit that was checked. gh merges at once, with the same pin, when
-      # the pull request has nothing left to wait for.
-      - name: Enable auto-merge
-        if: steps.plan.outputs.action == 'enable'
+      # sha: GitHub answers 409 and merges nothing if the head is no longer
+      # the commit that was checked.
+      - name: Merge the pull request
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ inputs.pr-number }}
@@ -361,43 +440,17 @@ jobs:
           NEW: ${{ steps.check.outputs.new }}
         run: |
           set -euo pipefail
-          gh pr merge "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --auto "--$MERGE_METHOD" --match-head-commit "$HEAD"
+          resp=$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/merge" \
+            -f "sha=$HEAD" -f "merge_method=$MERGE_METHOD")
+          if [ "$(jq -r '.merged' <<<"$resp")" != true ]; then
+            echo "::error::GitHub did not merge #$PR_NUMBER: $(jq -r '.message' <<<"$resp")"
+            exit 1
+          fi
           {
-            echo "### Theme auto-merge on"
+            echo "### Theme auto-merge done"
             echo ""
             echo "- Pull request: #$PR_NUMBER"
             echo "- Theme: \`$OLD\` to \`$NEW\`"
-            echo "- Pinned to head: \`$HEAD\`"
+            echo "- Merged at head: \`$HEAD\`"
+            echo "- Merge commit: \`$(jq -r '.sha' <<<"$resp")\`"
           } >> "$GITHUB_STEP_SUMMARY"
-
-      # Only auto-merge that this App turned on. Auto-merge that a person
-      # turned on is that person's choice.
-      - name: Disable auto-merge
-        if: steps.plan.outputs.action == 'disable'
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ inputs.pr-number }}
-          ENABLED_BY: ${{ steps.check.outputs.enabled-by }}
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-        run: |
-          set -euo pipefail
-          if [ "$ENABLED_BY" != "${APP_SLUG}[bot]" ]; then
-            echo "::notice::Auto-merge was turned on by $ENABLED_BY, not by this workflow. Left as it is."
-            exit 0
-          fi
-          gh pr merge "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --disable-auto
-          echo "::warning::Auto-merge is now off for #$PR_NUMBER: it no longer passes the check."
-
-      - name: Report a refused pull request
-        if: steps.check.outputs.verdict == 'refuse'
-        env:
-          PR_NUMBER: ${{ inputs.pr-number }}
-          REASON: ${{ steps.check.outputs.reason }}
-        run: |
-          {
-            echo "### Theme auto-merge refused"
-            echo ""
-            echo "- Pull request: #$PR_NUMBER"
-            echo "- Reason: $REASON"
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit 1
